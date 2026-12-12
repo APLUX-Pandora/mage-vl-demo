@@ -5,7 +5,7 @@
   <a href="https://github.com/APLUX-Pandora/mage-vl-demo"><img src="https://img.shields.io/badge/GitHub-MAGE--VL-000000?style=for-the-badge&amp;logo=github&amp;logoColor=white&amp;labelColor=555555" alt="GitHub: Mage-VL"></a>
 </p>
 
-Mage-VL answers questions about text, images and video on a device NPU. The Web Demo keeps video playing while streaming an English summary for each independent 15- or 30-second window.
+Mage-VL answers questions about text, images, offline videos, and live H.264/H.265 video streams on a device NPU.
 
 Based on [Mage-VL](https://huggingface.co/microsoft/Mage-VL).
 
@@ -69,17 +69,26 @@ hf download APLUX-Pandora/Mage-VL --local-dir models --include "targets/qcs8550_
 
 ## 3. Run the Web Demo
 
-```bash
-bash demo/run.sh --models models --host 0.0.0.0 --port 8080
-```
+Three complementary Web Demos are included (see [demo/README.md](demo/README.md)):
 
-Open `http://<device-ip>:8080/` and choose the café clip or upload an H.264 MP4/MOV, then select **Understand video**. Stop it with `Ctrl+C`. See the [Web Demo guide](demo/README.md) for controls and shutdown.
+1. **OpenAI API & Chat Web UI** (offline text, image, and uploaded video Q&A with `VIDEO_OPTIONS` controls):
+   ```bash
+   sh openai/start.sh --model-dir models --port 7861
+   ```
+2. **GStreamer Streaming VLM Web Demo** (real-time 1–4 stream H.264 understanding with 15 s default segments, TDMA staggered Sync Delay, live prompt switching, and subtitled RTSP output for VLC / ffplay):
+   ```bash
+   bash demo/gstreamer/run.sh --model models --port 8081 --rtsp-port 8554
+   ```
+3. **GStreamer Live HUD Dashboard Web Demo** (independent 1–4 stream dashboard with real-time per-stream FPS / tok/s / TTFT, dynamic CPU bars, and memory sparklines hardware-composited directly into `1920×1080 @ 25 fps` RTSP):
+   ```bash
+   bash demo/gstreamer-hud/run.sh --model models --port 8082 --rtsp-port 8554
+   ```
 
 <a id="3-try-the-sdk"></a>
 
 ## 4. Python Usage
 
-From the Demo root, ask Mage-VL to summarize the bundled café video:
+From the Demo root, ask Mage-VL to summarize the bundled security NVR video:
 
 ```python
 from pandora_mage_vl import LanguageModel
@@ -89,7 +98,7 @@ with LanguageModel.from_pretrained("models") as model:
         [{
             "role": "user",
             "content": [
-                {"type": "video", "video": "demo/samples/cafe15.mp4"},
+                {"type": "video", "video": "samples/videos/home_security_nvr.mp4"},
                 {"type": "text", "text": "Summarize the visible actions in this video."},
             ],
         }],
@@ -107,6 +116,45 @@ The published model package defaults to 256 output tokens, greedy decoding and a
 
 More in the [Python API](sdk/PYTHON_API.md) and [examples](examples/README.md).
 
+## 5. OpenAI API
+
+Start the OpenAI-compatible HTTP server and chat Web UI on the board:
+
+```bash
+sh openai/start.sh --model-dir models --port 7861
+```
+
+Install the OpenAI Python client and call it:
+
+```bash
+python -m pip install -r openai/requirements.txt
+```
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:7861/v1", api_key="not-needed")
+resp = client.chat.completions.create(
+    model="mage-vl",
+    messages=[{"role": "user", "content": "Briefly describe what Mage-VL can do on device."}],
+    max_tokens=64,
+)
+print(resp.choices[0].message.content)
+```
+
+See [openai/README.md](openai/README.md) and [openai/HTTP_API.md](openai/HTTP_API.md) for image/video uploads, `video_options`, and concurrency examples.
+
+## 6. GStreamer
+
+Run trigger-driven, multi-stream real-time video understanding with hardware decode and live UTF-8 subtitle rendering (`pandoramagevl` + `pandoraoverlay`):
+
+```bash
+source gstreamer/setup_env.sh
+MODEL=models bash gstreamer/examples/01_quick_start.sh
+```
+
+See the [GStreamer guide](gstreamer/README.md) and [Plugin API](gstreamer/PLUGIN_API.md) for 2–4 stream concurrency, live prompt switching, and single-process YOLOv5s (`w8a8`) triggered examples.
+
 <a id="api-reference"></a>
 
 ## Documentation
@@ -121,7 +169,8 @@ More in the [Python API](sdk/PYTHON_API.md) and [examples](examples/README.md).
 - [Video codec parameters](docs/video-codec/README.md): sampling and canvas budgets
 - [Packet API](sdk/ADVANCED_VIDEO_API.md): timed video packet integration
 - [Conversation reference](sdk/LM_REFERENCE.md): explicit cross-turn cache
+- [GStreamer plugin guide](gstreamer/README.md) & [Plugin API](gstreamer/PLUGIN_API.md): trigger-driven multi-stream `pandoramagevl` + `pandoraoverlay`
 
 ## License
 
-See [LICENSING.md](LICENSING.md), [NOTICE](NOTICE) and [LICENSES](LICENSES/). The café clip is a resized and re-encoded MEVA excerpt by Kitware Inc. and IARPA. Retain its [attribution and CC BY 4.0 terms](demo/media/DEPLOYMENT_SOURCE.md).
+See [LICENSING.md](LICENSING.md), [NOTICE](NOTICE) and [LICENSES](LICENSES/).

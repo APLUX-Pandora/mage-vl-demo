@@ -45,7 +45,7 @@ with LanguageModel.from_pretrained("models") as model:
         [{
             "role": "user",
             "content": [
-                {"type": "video", "video": "demo/samples/cafe15.mp4"},
+                {"type": "video", "video": "samples/videos/home_security_nvr.mp4"},
                 {"type": "text", "text": "Summarize the visible actions in this video."},
             ],
         }],

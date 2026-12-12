@@ -22,7 +22,7 @@ Use Linux AArch64. Keep `libmage_vl.so`, `libmage_ffmpeg_pixel.so`, `libmage_ffm
 ## Lifecycle
 
 ```text
-initialize options → create → configure → submit input → advance and drain → reset or destroy
+initialize options → create (or create_with_config) → configure / submit → advance and drain / poll → reset or destroy
 ```
 
 ### Packet scheduling and shutdown
@@ -61,15 +61,26 @@ If creation fails with an empty owner slot, the slot stays empty. Copy the diagn
 
 | Function | Purpose | Returns |
 | --- | --- | --- |
-| `mage_vl_create_with_runtime` | Load a model into an empty owned output slot with an optional Runtime. | `0` or a negative status. |
-| `mage_vl_destroy_owned` | Release the model and clear the owner slot on success. | `0` or a negative status. |
-| `mage_vl_configure_request` | Configure one independent request. | `0` or a negative status. |
+| `mage_vl_create_with_runtime` | Load a model into an empty owned output slot with an optional Runtime (defaults: `async_init=false`, `max_concurrency=1`). | `0` or a negative status. |
+| `mage_vl_create_with_config` | Load a model with optional JSON configuration `{"async_init": false, "max_concurrency": 1}` and optional Runtime. | `0` or a negative status. |
+| `mage_vl_query_config` | Read loaded configuration JSON (`async_init`, `max_concurrency`, `context_capacity`, `context_usable_tokens`, `cache_reset`, `default_system_prompt`). | `0` or a negative status. |
+| `mage_vl_destroy_owned` | Release the model and clear the owner slot on success. Refuses with `BUSY` while any cache or concurrent request is active. | `0` or a negative status. |
+| `mage_vl_configure_request` | Configure one independent request (`max_concurrency == 1`). | `0` or a negative status. |
 | `mage_vl_get_default_max_new_tokens` | Read the loaded model’s default generation token budget. | `0` on success, with a writable uint32 output. |
-| `mage_vl_start_image_rgb` | Start image input with tightly packed RGB8. | `0` or a negative status. |
+| `mage_vl_start_image_rgb` | Start image input with tightly packed default-bucket RGB8 (`576×320` for v2, `512×288` for v1). | `0` or a negative status. |
+| `mage_vl_start_image_rgb_wh` | Start image input with tightly packed RGB8 in any of the 5 supported canvas buckets (`448×448`, `512×384`, `384×512`, `576×320`, `320×576`). | `0` or a negative status. |
 | `mage_vl_open_timed_stream` | Open a stream with a presentation timestamp for each frame. | `0` or a negative status. |
 | `mage_vl_enqueue_window` | Queue a contiguous time interval before feeding its packets. | `0` or a negative status. |
 | `mage_vl_next_at` | Advance a timed stream to the requested playback position. | Number of new output items or a negative status. |
 | `mage_vl_configure_packet_generation` | Configure generation for an idle packet model. | `0` or a negative status. |
+| `mage_vl_request_submit_text` | Thread-safe concurrent text request submission (`max_concurrency >= 2`, `cache_id == 0` for stateless or pinned cache ID). | `0` or a negative status. |
+| `mage_vl_request_submit_image_rgb` | Thread-safe concurrent default-bucket RGB8 image request submission (`max_concurrency >= 2`; ViT runs via `runExclusiveNpu`). | `0` or a negative status. |
+| `mage_vl_request_submit_image_rgb_wh` | Thread-safe concurrent multi-bucket RGB8 image request submission (`width×height` in the 5 supported canvas buckets; `max_concurrency >= 2`). | `0` or a negative status. |
+| `mage_vl_live_begin` / `push_packet` / `finish` / `abort` / `destroy` / `free_string` | Live H.264/H.265 compressed packet streaming session with incremental ViT + G8.8+ KV prefill (used by `pandoramagevl`). | `0` or a negative status. |
+| `mage_vl_request_poll` | Wait up to `timeout_ms` for streamed UTF-8 bytes or terminal `stop_reason` on a concurrent request handle. | `0` or a negative status. |
+| `mage_vl_request_cancel` | Cancel an in-flight concurrent request without affecting other concurrent lanes. | `0` or a negative status. |
+| `mage_vl_request_last_error` | Read diagnostic string for a concurrent request handle. | Borrowed NUL-terminated string. |
+| `mage_vl_request_destroy` | Wait for cancellation/completion and release a concurrent request handle (`NULL` allowed). | `0` or a negative status. |
 
 ### Options and public structures
 
@@ -80,12 +91,21 @@ The default packet creation option is 256 output tokens. Web and example applica
 | Field | C type | Default / contract |
 | --- | --- | --- |
 | `struct_size`, `abi_version` | uint32 | sizeof struct, 1; initialized by default_options |
-| `max_output_tokens` | uint32 | 256, positive and <4096 context |
+| `max_output_tokens` | uint32 | 256, positive and <context_tokens (8192 in v2) |
 | `max_output_words` | uint32 | 60, positive whitespace word cap |
 | `max_queued_segments` | uint32 | 2, at least 2 |
 | `max_pending_bytes` | uint64 | 256 MiB, positive and enough for one segment's required media/model buffers |
 | `max_output_queue_bytes` | uint64 | 64 KiB, at least 4096; drain output before producing more |
 | `reserved0`, `reserved[8]` | uint32 / uint64 array | Zero |
+
+#### Optional JSON config (`mage_vl_create_with_config`)
+
+Pass `NULL` or `"{}"` for defaults. Unknown keys or wrong JSON types return `MAGE_VL_ERR_ARGUMENT` (`-1`):
+
+| JSON key | Type | Default | Contract |
+| --- | --- | --- | --- |
+| `async_init` | boolean | `false` | Optional in-memory async initialization for multi-shard QNN HTP contexts. Encrypted model packages keep `"allow-async-init": false`; setting `true` overrides `allow-async-init: true` and `groupContext.share_resources: false` strictly in memory (zero disk writes). Non-boolean values (e.g. `1`, `"true"`, `null`) return `MAGE_VL_ERR_ARGUMENT`. |
+| `max_concurrency` | integer | `1` | Simultaneous session slots in `[1, 64]`. `1` runs the single-lane serialized path. Values `>= 2` open G8.6 `SlotScheduler` with `hot_slots=1` (1 DSP PD hot slot + CPU DDR cold slots via `saveHotSlot`/`loadHotSlot`, avoiding `QnnMem_register 8003` on 32-bit DSP PD SoCs such as QCS8550/QCS8625/QCS8275). Non-integer, boolean, or out-of-range values return `MAGE_VL_ERR_ARGUMENT`. |
 
 All following structures have a leading uint32 struct_size and trailing reserved fields as declared in the header. Zero them; the following table documents the meaningful fields without duplicating their memory layout:
 
@@ -94,63 +114,60 @@ All following structures have a leading uint32 struct_size and trailing reserved
 | `mage_vl_stream_info` | uint32 codec=H264(1); int32 width/height, fps_num/den, time_base_num/den; int64 stream_start_pts/frame_count; const uint8_t* extradata + size_t extradata_size; const int64_t* keyframe_indices + size_t keyframe_count; int32 color_primaries/transfer/matrix/full_range/sample_aspect_num/den. Preserve original codec framing and rational timestamps. Positive dimensions/rates/count, finite stream and nonempty extradata/keyframes required. Keys sorted/unique start at 0 and lie below frame_count. Colors use H264/ISO values (2 unspecified), full_range=-1/0/1. |
 | `mage_vl_packet` | uint32 flags (0 or MAGE_VL_PACKET_KEY=1); const uint8_t* data + size_t size (1..INT32_MAX); int64 pts/dts/duration in original stream time base; preserve decode order. MAGE_VL_NO_TIMESTAMP=INT64_MIN is the sentinel; finite metadata-known input in this profile requires valid packet timestamps. |
 | `mage_vl_segment` | uint32 group_frames; uint64 id (unique until reset, not MAGE_VL_NO_SEGMENT=UINT64_MAX); int64 first_frame/frame_count; uint32 sampled_frames_per_group/canvases_per_group; const char* question_utf8. First window begins at 0, intervals contiguous/nonoverlapping/in-bounds, positive frame_count multiple of group_frames, samples in [1,group_frames], positive configurable canvases. Enqueue before any of its frames decode. Nonempty UTF8 question is copied; do not include NUL except the terminator. Context and memory budgets constrain valid combinations. |
-| `mage_vl_info` | uint32 abi_version/context_tokens/embedding_elements/visual_tokens_per_canvas/prefill_alignment_tokens (1/4096/2560/144/128); queued_segments/stream_state; uint64 active_segment_id (or NO_SEGMENT); uint32 generation_active/input_finished. Queued count includes a finished window until next retires it. |
+| `mage_vl_info` | uint32 abi_version/context_tokens/embedding_elements/visual_tokens_per_canvas/prefill_alignment_tokens (1/8192/2560/180/128 in v2; 1/4096/2560/144/128 in v1); queued_segments/stream_state; uint64 active_segment_id (or NO_SEGMENT); uint32 generation_active/input_finished. Queued count includes a finished window until next retires it. |
 | `mage_vl_stats` | uint64 accepted_packets/decoded_pixel_frames/decoded_bitcost_frames/sampled_frames/canvases/vision_calls/prefill_calls/prompt_tokens/generated_tokens/emitted_text_bytes/completed_segments; double pixel_decode_ms/bitcost_decode_ms/codec_host_ms/vision_host_ms/vision_invoke_ms/prompt_embedding_ms/prefill_ms/decode_ms. Aggregates since reset, not network/browser timing. |
 | `mage_vl_event` | uint32 type; uint64 segment_id; uint32 stop_reason; uint64 prompt_tokens/generated_tokens/emitted_words. Types: SEGMENT_READY=1, SUMMARY_STARTED=2, SUMMARY_FINISHED=3, SEGMENT_CANCELLED=4. Stop: NONE=0, EOS=1, TOKEN_LIMIT=2, WORD_LIMIT=3, CANCELLED=4. |
 | `mage_vl_text_info` | uint64 segment_id for the bytes copied by read_text. |
+| `mage_vl_cache_info` | `struct_size`, `valid`, `cache_id`, `cached_tokens`, `backend_tokens`, `turns`, `reused_tokens`, `last_prompt_tokens`, `last_generated_tokens`, `system_tokens`, `context_capacity`, `context_usable_tokens`, `remaining_tokens`, `turn_tokens_count`, `turn_tokens[MAGE_VL_MAX_CACHE_TURNS]`. Satisfies `system_tokens + sum(turn_tokens[0..turn_tokens_count-1]) == cached_tokens` and `remaining_tokens == context_usable_tokens - cached_tokens`. |
 
 Stream states: EMPTY=0, OPEN=1, EOF=2, FAILED=3. All structs/enums and exact field widths/order are authoritative in [mage_vl.h](../sdk/include/mage_vl.h). Output structures retain the header's struct_size and reserved fields; initialize them before reads. Read_text/read_event never run inference. Their queues are independent: a finished event can arrive while text still needs draining.
 
-### Generic VLM requests
+### Generic VLM requests and G8.6 sampling
 
-`int32_t mage_vl_configure_request(mage_vl_engine *engine, const char *request_json)` configures one ordinary request on a reset/EMPTY engine, before opening media input. The caller provides a UTF-8 NUL-terminated JSON object with messages(role/content string dictionaries) and optional positive max_new_tokens. Other fields report UNSUPPORTED. Roles follow optional system and alternating user/assistant, ending with user. Native tokenization validates text; reserved model markers and NUL are rejected. The request owns the final user question and the enqueued segment must match it. No summary instruction is inserted. Default model system wording is retained when no system message is supplied.
+`int32_t mage_vl_configure_request(mage_vl_engine *engine, const char *request_json)` (and `mage_vl_request_submit_*` for `max_concurrency >= 2`) accepts a UTF-8 NUL-terminated JSON object with `messages` (role/content string dictionaries) and optional LM generation parameters:
 
-The native request path applies a real token budget and disables the application word cap. The SDK controls stopping at the requested budget; the matched Genie implicit END limit is set one token beyond it so that limit cannot be mislabeled as natural EOS. Existing packet/segment structs, functions and ABI1 remain unchanged. All calls remain serialized; finish native work before destroy. Ordinary request reset restores the original advanced engine options.
+- `max_new_tokens`: positive integer in `[1, context - 2]`; omitted/null uses the loaded model's default (`256`).
+- `do_sample`: boolean; omitted/null defaults to `false` (deterministic argmax greedy decoding via Genie's sampler).
+- `temperature`: finite number `> 0` (neutral `1.0`); explicit value requires `do_sample: true`.
+- `top_p`: finite number in `(0, 1]` (neutral `1.0`); explicit value requires `do_sample: true`.
+- `top_k`: uint32 integer `>= 0` (neutral `0`); explicit value requires `do_sample: true`.
+- `repetition_penalty`: finite number `> 0` (neutral `1.0`); applies to the 64-token trailing window of full `penalty_context` + generated tokens (active in both greedy and sampling modes).
+- `presence_penalty` / `frequency_penalty`: finite number in `[-2.0, 2.0]` (neutral `0.0`); apply to generated tokens in the trailing window.
+- `seed`: optional int32 integer (defaults to Genie's `42` when omitted); reseeds RNG per request so identical inputs and seeds match across single-lane and concurrent runs. Allowed without error in greedy mode.
+
+Sampling is executed exclusively by Genie (`applySampler` + `setPenaltyContext`) on both single-lane (`max_concurrency == 1`) and concurrent (`max_concurrency >= 2`) paths.
 
 ### Ordinary image input
 
-`int32_t mage_vl_start_image_rgb(mage_vl_engine *engine, const uint8_t *rgb, size_t bytes)` starts an ordinary image request after reset/configure_request. `rgb` must contain exactly512*288*3 bytes of interleaved RGB8, row-major, tightly packed. The call copies the bytes before returning; the caller can release its buffer. It does not infer. The handle enters EOF with segment_id0; use the same serialized next/read_text/read_event sequence, drain text before accepting the terminal event, then reset for reuse or destroy. Do not open/feed/finish a video stream for an image.
+`int32_t mage_vl_start_image_rgb(mage_vl_engine *engine, const uint8_t *rgb, size_t bytes)` starts an ordinary image request after reset/configure_request (`max_concurrency == 1`). Under `max_concurrency >= 2`, call `mage_vl_request_submit_image_rgb`, which runs ViT via `SlotScheduler::runExclusiveNpu` and schedules LM generation concurrently. `rgb` must contain exactly `512*288*3` bytes of interleaved RGB8, row-major, tightly packed.
 
-Returns0 on success, ARGUMENT(-1) for NULL/wrong-size input or insufficient pending budget, STATE(-5) unless EMPTY with a configured request, CONTEXT(-9) if the actual image prompt plus output reserve cannot fit, or another native error. Wrong-size/state checks precede model work. File decoding and resizing are caller-owned; the Python adapter uses RGB conversion and Pillow BICUBIC to512x288 without EXIF rotation or padding. Native code performs normalization, patch order, spatial RoPE, one ViT call, visual/text embedding packing and generation. No repeated-frame video or codec JPEG round trip is introduced. Public C structs and ABI1 remain unchanged.
+### Text requests and native cache leases (Plan A KV control)
 
-### Text requests and native cache leases
-
-The model ABI remains 1. Set the Runtime configuration and status ABI fields to `PANDORA_RUNTIME_ABI_VERSION` from [pandora_runtime.h](../sdk/include/pandora_runtime.h). New cache functions are additive and require this SDK's matching headers and library.
+The model ABI remains 1. Set the Runtime configuration and status ABI fields to `PANDORA_RUNTIME_ABI_VERSION` from [pandora_runtime.h](../sdk/include/pandora_runtime.h).
 
 | Function | Contract |
 | --- | --- |
-| `mage_vl_cache_begin(model, &id)` | Bind one model/process-local cache lease; caller initializes id=0. A second lease returns BUSY. |
-| `mage_vl_configure_cached_request(model, id, json)` | Configure the first request or one new user follow-up, optionally with one new visual input. JSON uses messages, input_kind (`text`, `image`, `video`) and optional max_new_tokens. Parsing and input-budget validation precede native cache mutation. |
-| `mage_vl_start_text(model)` | Start a configured text request. Advance and drain using the existing next/read_text/read_event calls. |
-| `mage_vl_cache_get_info(model, id, &info)` | Initialize exact struct_size. Return retained/reused counts, turns and actual Genie context occupancy in backend_tokens. |
-| `mage_vl_cache_release(model, id)` | Release the cache and reset its context. Close/stop active generation first. Retrying the last successful release is allowed until the next lease starts. Other IDs fail. |
+| `mage_vl_cache_begin(model, &id)` | Bind a model/process-local cache lease (`*id` initialized to `0`). Up to `max_concurrency` leases may coexist; exceeding available slots returns `BUSY`. |
+| `mage_vl_configure_cached_request(model, id, json)` | Configure the first request (optionally seeded with historical `[system, user, assistant, ..., user]` messages) or one new user follow-up under `max_concurrency == 1`. |
+| `mage_vl_start_text(model)` | Start a configured text request under `max_concurrency == 1`. |
+| `mage_vl_cache_get_info(model, id, &info)` | Initialize `info.struct_size = sizeof(info)`. Returns `valid`, `cached_tokens`, `backend_tokens`, `turns`, `reused_tokens`, `system_tokens`, `context_capacity`, `context_usable_tokens`, `remaining_tokens`, `turn_tokens_count`, and `turn_tokens[]`. |
+| `mage_vl_cache_reset(model, id)` | Clear the entire conversation KV cache (including `system`) on this cache's slot without touching NPU compute or other concurrent slots. Zeroes `turns`, `cached_tokens`, `backend_tokens`, `system_tokens`, `turn_tokens_count` and restores `valid = 1` (including recovery from an invalidated `valid == 0` cache). Returns `BUSY` without modifying state if a request is active on `id`. |
+| `mage_vl_cache_release(model, id)` | Release the cache lease and clear its slot. Close/stop active generation first. |
 
-First cached turns may use text or one supported image/video. Subsequent turns accept one new user message with text or one new image/video plus text. Use the image RGB or finite-video packet entry after configuring the corresponding input_kind; no repeated visual work is needed for text follow-ups. Only one complete visual plan is accepted within a cached request. Ordinary packet plans remain independent, resetting language state after each completed window.
-
-Natural EOS retains native KV. Length stops, abort/reset or execution failures end that chain. A native lease blocks model destruction until explicitly released. Cache info's valid flag must be true before continuation. IDs are not transferable across model instances/providers/processes; all calls require application owner synchronization. See [cache_chat.c](../examples/c/cache_chat.c) for a complete three-turn example and cleanup sequence.
+Natural EOS commits a reusable turn. Length stops, cancellation or execution failures invalidate the cache (`valid = 0`); call `mage_vl_cache_reset` to recover the same lease to an empty valid state, or `mage_vl_cache_release` to free the slot.
 
 ### Codec file request configuration
 
-The same configure_request/configure_cached_request JSON can include `video_codec` when `input_kind="video"`. It contains positive uint32 `target_canvas`, `group_size`, `images_per_group`, a strictly increasing `frame_times` array in seconds starting at zero, and `duration` strictly beyond the last timestamp. The timestamp array covers every source frame in presentation order and must match open_stream.frame_count. This metadata is supplied by the container adapter; native code owns grouping, sampling, codec packing and context/memory validation.
+The same configure_request/configure_cached_request JSON can include `video_codec` when `input_kind="video"`. It contains positive uint32 `target_canvas`, `group_size`, `images_per_group`, a strictly increasing `frame_times` array in seconds starting at zero, and `duration` strictly beyond the last timestamp. See the [codec README](video-codec/README.md) for defaults 12/20/4 and integer/budget rules.
 
-Configure the request, open the H.264 stream, and enqueue exactly one full-source segment with first_frame 0, group_frames 1, sampled_frames_per_group matching group_size and canvases_per_group matching images_per_group. Native code derives time groups; feed/read/finish/close rules are unchanged. Packet requests without video_codec retain their explicit frame-based plans, with positive configurable canvases_per_group. The fixed `==4` check has been removed; callers must use a matching SDK library.
-
-See the [codec README](video-codec/README.md) for public defaults 12/20/4 and integer/budget rules. No arbitrary model/Genie JSON, graph geometry override, H.265 input or cross-message media reorder is added.
-
-Timestamp-driven packet windows use the additive `mage_vl_time_window`, `mage_vl_open_timed_stream`, `mage_vl_enqueue_window`, and `mage_vl_next_at` entries in the [public header](../sdk/include/mage_vl.h). These calls use the existing model ABI 1 structs. See [paced Python/C contract](../sdk/ADVANCED_VIDEO_API.md#timestamp-driven-windows-web-default) and [codec formulas](video-codec/README.md).
-
-### Common LM defaults and packet generation
-
-For ordinary and cached requests, an omitted or null max_new_tokens uses the loaded model’s default on each call. The other defaults for the greedy adapter are do_sample false, temperature 1.0, top_p 1.0, top_k 0 and repetition_penalty 1.0. This adapter supports explicit do_samplefalse and repetition_penalty1.0. Non-None sampling fields require do_sampletrue, and sampling remains unsupported. Invalid types/ranges fail before request state changes.
-
-For the timed packet extension, call `mage_vl_configure_packet_generation(engine, parameters_json)` while idle and before opening input. An omitted or null `max_new_tokens` uses 256. An explicit value overrides that default. The other five generation fields follow the defaults and restrictions above. The separately supplied packet word cap still applies. Web and C examples explicitly pass their own token/word budgets and greedy/no-extra-penalty settings. Packet generation uses the existing model ABI 1 structs.
+Timestamp-driven packet windows use `mage_vl_time_window`, `mage_vl_open_timed_stream`, `mage_vl_enqueue_window`, and `mage_vl_next_at` in [mage_vl.h](../sdk/include/mage_vl.h).
 
 ## Error codes
 
 | Code | Meaning | What the caller should do |
 | --- | --- | --- |
 | `0` | Success, or no items for a read or advance call | Follow the return contract for the function. |
-| `-1` | Invalid argument | Check inputs and initialize structures to their declared sizes. |
+| `-1` | Invalid argument | Check inputs, JSON option types, and initialized `struct_size`. |
 | `-2` | Model error | Check the diagnostic, model directory and target. |
 | `-3` | Decode error | Check the input stream and reset or close the failed request. |
 | `-4` | NPU error | Copy the diagnostic and check the device/runtime prerequisites. |
@@ -162,17 +179,22 @@ For the timed packet extension, call `mage_vl_configure_packet_generation(engine
 | `-10` | Busy | Complete or close the active request or cache before retrying. |
 | `-11` | Authorization failure | Check the device activation and matching authorized model package. |
 
-For status functions, negative values report failure. Read and copy the diagnostic before another call clears it. Decode or model failures can leave the stream in the FAILED state. Reset or close it before reuse.
-
 ## Threads and ownership
 
-Opaque `mage_vl_engine*` is owned by the caller after successful create. Use RAII in C++ or one cleanup path in C. Call `mage_vl_default_options` for options. For other input/output structs, zero them and set `struct_size = sizeof(value)` before each first use; keep reserved fields/arrays zero. Header ABI_VERSION is 1. Use the exact supplied layout/field widths; never pack structures or cross the boundary with STL objects/exceptions. Pointers/size_t use the target AArch64 ABI. Text is NUL-terminated UTF-8 unless a byte length is explicitly supplied.
-
-Only one handle per process is supported. Serialize every operation on it, including info, read, abort, reset and destroy. The native model worker serializes individual operations; a multi-call application transaction still requires one owner. Calls synchronously finish before return and do not call application callbacks. Native creation can create vendor runtime threads. The SDK preserves host policies. Bind an optional Runtime from the bundled provider using `mage_vl_create_with_runtime`; see [Runtime](../sdk/RUNTIME_API.md) for configuration, all values, ownership and error rules. Serialize creation with closing the same Runtime handle. `mage_vl_destroy_owned` clears the caller slot only after successful checked cleanup; cleanup failure retains the complete owner and returns an error. Do not use inherited handles after fork; status APIs return STATE before touching inherited locks. Legacy create uses default Runtime settings; legacy void destroy ignores inherited handles. New code uses the status-returning owned API.
-
-
-The caller owns source/container demux, pacing and segment scheduling. The SDK owns compressed-packet decoding, model preprocessing/packing, tokenization and inference. All pointed input for open/enqueue/feed is copied before that call returns; caller buffers may then be reused/freed. Do not mutate or free them during the call. Returned text/events are copied into caller buffers, not SDK allocations to free.
+Opaque `mage_vl_engine*` is owned by the caller after successful create. Only one engine handle per process is supported. When `max_concurrency == 1`, serialize every operation on the engine handle. When `max_concurrency >= 2`, `mage_vl_request_submit_*`, `mage_vl_request_poll`, `mage_vl_request_cancel`, `mage_vl_request_destroy`, `mage_vl_cache_*`, and `mage_vl_query_config` are thread-safe across lanes; each `mage_vl_request*` handle and each `cache_id` must still have at most one active generation at a time. Always destroy active request handles and release all cache leases before calling `mage_vl_destroy_owned`.
 
 ## Example
 
-Build and run [the C image example](../examples/README.md#c-integration) from [examples/c/image_chat.c](../examples/c/image_chat.c). It shows model initialization, image description and checked shutdown. For native conversation state, see [examples/c/cache_chat.c](../examples/c/cache_chat.c).
+Build and run [the C image example](../examples/README.md#c-integration) from [examples/c/image_chat.c](../examples/c/image_chat.c), or [examples/c/cache_chat.c](../examples/c/cache_chat.c) for native conversation state.
+
+
+### Unified Video Preprocessing, Token Counting, Concurrent Video & KV Snapshots
+
+The following thread-safe C ABI entries are powered by `pandora-video` and Genie G8.6:
+
+- `mage_vl_inspect_video(engine, video_path, &out_json)` — Probes container metadata without decoding pixels; free with `mage_vl_free_string`.
+- `mage_vl_preprocess_video(engine, video_path, video_options_json, include_frames, &out_meta_json, &out_rgb_frames, &out_rgb_bytes)` — Runs parallel pixel+bitcost codec preprocessing; free string with `mage_vl_free_string` and RGB buffer with `mage_vl_free_buffer`.
+- `mage_vl_count_tokens(engine, cache_id, request_json, video_path, video_options_json, &out_json)` — Counts prompt + video visual tokens without decoding pixels.
+- `mage_vl_request_submit_video(engine, cache_id, request_json, video_path, video_options_json, &out_req)` — Thread-safe video inference supporting both `max_concurrency=1` and `max_concurrency>=2` (bounded `video_decode_workers` CPU pool → per-canvas NPU ViT → `SlotScheduler` LM).
+- `mage_vl_request_stats(req, &out_json)` — Returns per-request timings (`video_preprocess_ms`, `vision_ms`, `prefill_ms`, `decode_ms`, `ttft_ms`, token counts, throughput).
+- `mage_vl_cache_save(engine, cache_id, dir_path, &out_json)` / `mage_vl_cache_load(engine, dir_path, &out_cache_id, &out_json)` — Persists and restores Genie KV session snapshots.

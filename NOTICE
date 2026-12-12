@@ -14,11 +14,18 @@ The SDK links to two separately namespaced, patched FFmpeg shared libraries for 
 
 Qualcomm Genie and the Rust tokenizer are statically linked. See sdk/lib/THIRD_PARTY_NOTICES.txt for the Qualcomm terms and the tokenizer dependency licenses.
 
-The shared Pandora Runtime is distributed under Apache-2.0; see LICENSES/Apache-2.0.txt.
+The shared Pandora Runtime (`pandora-runtime`), OpenAI server (`pandora-openai`), and GStreamer plugins (`gstreamer/plugins/libgstpandoramagevl.so`, `gstreamer/plugins/libgstpandoraoverlay.so`, and `gstreamer/basics/` derived from `pandora-gstreamer`) are distributed under Apache-2.0; see LICENSES/Apache-2.0.txt.
 
 Matched QNN user-space host/Stub/Skel runtime libraries and the required HTP extension are supplied alongside the native library in sdk/lib/qnn248/, with the vendor license and notices. Model weights, device BSP/firmware, native LMS and Python dependency packages are supplied separately. These scopes are distinct from the statically linked components above. No component is relicensed by the APLUX-scoped agreement.
 
-The default demo video (demo/media/cafe.mp4), sample video (demo/samples/cafe15.mp4) and sample image (demo/samples/cafe-frame.png) are derived from the MEVA dataset by Kitware Inc. and IARPA under CC BY 4.0. See demo/media/README.md for the source clip, modifications and license. Upstream model revision 5c78cab61938e73859b63724d9bf5cb88c477eaa declares Apache-2.0 in its model card; model weights and LUT/tokenizer data assets remain separately supplied; all vendor components retain their own terms and are not covered by a blanket proprietary grant.
+Bundled sample media assets are original APLUX / Pandora sample assets authored by APLUX / Pandora and distributed under Apache-2.0 (see LICENSES/Apache-2.0.txt):
+- `samples/videos/home_security_nvr.mp4`
+- `samples/videos/person_intermittent.mp4`
+- `samples/videos/retail_store_nvr.mp4`
+- `samples/videos/store_aisle.mp4`
+- `samples/images/sample_frame.png`
+
+Upstream model revision 5c78cab61938e73859b63724d9bf5cb88c477eaa declares Apache-2.0 in its model card; model weights and LUT/tokenizer data assets remain separately supplied; all vendor components retain their own terms and are not covered by a blanket proprietary grant.
 
 OpenSSL is statically linked. Its applicable license and notices are in sdk/lib/LICENSES/OpenSSL.txt.
 

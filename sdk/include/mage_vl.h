@@ -10,38 +10,66 @@
 #define MAGE_VL_API
 #endif
 
-#define MAGE_VL_VERSION "1.0.0"
+#define MAGE_VL_VERSION "1.1.0"
 #define MAGE_VL_ABI_VERSION 1u
 #define MAGE_VL_NO_TIMESTAMP INT64_MIN
 #define MAGE_VL_NO_SEGMENT UINT64_MAX
+#define MAGE_VL_MAX_CACHE_TURNS 512u
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Serialized video-packet/image-RGB C ABI; numerical/lifecycle coverage is separate.
- * All calls on a handle, including abort/read/destroy, must be serialized.
- * Calls execute on a persistent model-owned worker; no source IO, subprocess,
- * playback clock or callback to user code.
- * Model-package IO at creation and profiling elapsed-time measurements are allowed.
- * The caller owns source demux, pacing and scheduling. Packet decoding is in the SDK.
- * One model handle per process is supported initially; a second create reports BUSY.
+/* Video-packet / image-RGB / text C ABI.
+ * Legacy stateful packet/image/text calls on a handle (open_stream/enqueue/feed/
+ * next/read_text/read_event/abort/reset) must be serialized by the caller.
+ * Concurrent request handles (mage_vl_request_*) and per-cache calls
+ * (mage_vl_cache_*) are thread-safe when created with max_concurrency >= 1.
+ * One model handle per process is supported; a second create reports BUSY.
  */
 typedef struct mage_vl_engine mage_vl_engine;
+typedef struct mage_vl_request mage_vl_request;
 
-/* A cache lease belongs to this model and process. Close streams, release the
- * cache lease, destroy the model, then destroy an external Runtime. Cache IDs
- * are opaque and never transferable between model instances. */
+/* A cache lease belongs to this model and process. Close streams/requests,
+ * release the cache lease, destroy the model, then destroy an external Runtime.
+ * Cache IDs are opaque and never transferable between model instances.
+ *
+ * Invariant when valid != 0:
+ *   system_tokens + sum(turn_tokens[0..turn_tokens_count-1]) == cached_tokens
+ *   remaining_tokens == context_usable_tokens - cached_tokens
+ */
 typedef struct mage_vl_cache_info {
     uint32_t struct_size, valid;
     uint64_t cache_id, cached_tokens, backend_tokens, turns, reused_tokens;
     uint64_t last_prompt_tokens, last_generated_tokens;
+    uint64_t system_tokens;
+    uint64_t context_capacity;
+    uint64_t context_usable_tokens;
+    uint64_t remaining_tokens;
+    uint32_t turn_tokens_count;
+    uint32_t reserved_cache;
+    uint64_t turn_tokens[MAGE_VL_MAX_CACHE_TURNS];
 } mage_vl_cache_info;
 MAGE_VL_API int32_t mage_vl_cache_begin(mage_vl_engine*, uint64_t* empty_id);
 MAGE_VL_API int32_t mage_vl_cache_release(mage_vl_engine*, uint64_t cache_id);
+MAGE_VL_API int32_t mage_vl_cache_reset(mage_vl_engine*, uint64_t cache_id);
 MAGE_VL_API int32_t mage_vl_cache_get_info(mage_vl_engine*, uint64_t cache_id, mage_vl_cache_info*);
+MAGE_VL_API int32_t mage_vl_cache_save(mage_vl_engine*, uint64_t cache_id, const char* dir_path, char** out_json);
+MAGE_VL_API int32_t mage_vl_cache_load(mage_vl_engine*, const char* dir_path, uint64_t* out_cache_id, char** out_json);
 MAGE_VL_API int32_t mage_vl_configure_cached_request(mage_vl_engine*, uint64_t cache_id, const char* json);
 MAGE_VL_API int32_t mage_vl_start_text(mage_vl_engine*);
+MAGE_VL_API void mage_vl_free_string(char* str);
+MAGE_VL_API void mage_vl_free_buffer(void* ptr);
+
+/* Unified video inspection & codec preprocessing (powered by pandora-video). */
+MAGE_VL_API int32_t mage_vl_inspect_video(const mage_vl_engine* engine, const char* video_path, char** out_json);
+MAGE_VL_API int32_t mage_vl_preprocess_video(mage_vl_engine* engine, const char* video_path,
+                                             const char* video_options_json, int include_frames,
+                                             char** out_meta_json, uint8_t** out_rgb_frames,
+                                             size_t* out_rgb_bytes);
+MAGE_VL_API int32_t mage_vl_count_tokens(const mage_vl_engine* engine, uint64_t cache_id,
+                                         const char* request_json, const char* video_path,
+                                         const char* video_options_json, char** out_json);
 
 
 struct mage_vl_options;
@@ -52,10 +80,53 @@ struct pandora_runtime;
  * *out must be NULL. A NULL Runtime selects the model-owned defaults.
  * Serialize Runtime destruction with model creation on the same Runtime handle.
  * Successfully loaded models keep their own reference. See pandora_runtime.h.
- * Deprecated prepare_process returns UNSUPPORTED without changing host policy. */
+ * Deprecated prepare_process returns UNSUPPORTED without changing host policy.
+ *
+ * mage_vl_create_with_config accepts optional JSON configuration:
+ *   {"async_init": false, "max_concurrency": 1}
+ * Passing NULL or "{}" uses defaults (async_init=false, max_concurrency=1).
+ * Non-boolean async_init or invalid max_concurrency (<1 or non-integer) returns
+ * MAGE_VL_ERR_ARGUMENT.
+ */
 MAGE_VL_API int32_t mage_vl_create_with_runtime(const char *, const struct mage_vl_options *,
                                               const struct pandora_runtime *, mage_vl_engine **out);
+MAGE_VL_API int32_t mage_vl_create_with_config(const char *, const struct mage_vl_options *,
+                                             const char *config_json,
+                                             const struct pandora_runtime *, mage_vl_engine **out);
+MAGE_VL_API int32_t mage_vl_query_config(const mage_vl_engine *, char *dst, size_t capacity,
+                                         size_t *out_length);
 MAGE_VL_API int32_t mage_vl_destroy_owned(mage_vl_engine **owner);
+
+/* Thread-safe concurrent request API (G8.6 SlotScheduler).
+ * cache_id == 0 selects a stateless slot; cache_id != 0 runs on that cache's
+ * pinned slot (serialized per cache). Poll returns copied bytes (excluding NUL)
+ * via *out_bytes and terminal stop reason via *out_stop_reason (0 while active).
+ */
+MAGE_VL_API int32_t mage_vl_request_submit_text(mage_vl_engine *engine, uint64_t cache_id,
+                                                const char *request_json,
+                                                mage_vl_request **out);
+MAGE_VL_API int32_t mage_vl_request_submit_image_rgb(mage_vl_engine *engine, uint64_t cache_id,
+                                                     const char *request_json,
+                                                     const uint8_t *rgb, size_t bytes,
+                                                     mage_vl_request **out);
+MAGE_VL_API int32_t mage_vl_request_submit_image_rgb_wh(mage_vl_engine *engine, uint64_t cache_id,
+                                                        const char *request_json,
+                                                        const uint8_t *rgb, size_t bytes,
+                                                        int32_t width, int32_t height,
+                                                        mage_vl_request **out);
+MAGE_VL_API int32_t mage_vl_request_submit_video(mage_vl_engine *engine, uint64_t cache_id,
+                                                 const char *request_json,
+                                                 const char *video_path,
+                                                 const char *video_options_json,
+                                                 mage_vl_request **out);
+MAGE_VL_API int32_t mage_vl_request_poll(mage_vl_request *req, uint8_t *dst, size_t capacity,
+                                         size_t *out_bytes, uint32_t *out_stop_reason,
+                                         int32_t timeout_ms);
+MAGE_VL_API int32_t mage_vl_request_cancel(mage_vl_request *req);
+MAGE_VL_API const char *mage_vl_request_last_error(const mage_vl_request *req);
+MAGE_VL_API int32_t mage_vl_request_stats(const mage_vl_request *req, char **out_json);
+MAGE_VL_API int32_t mage_vl_request_destroy(mage_vl_request *req);
+
 typedef enum mage_vl_status {
     MAGE_VL_OK = 0,
     MAGE_VL_ERR_ARGUMENT = -1,
@@ -262,17 +333,7 @@ MAGE_VL_API const char *mage_vl_last_error(const mage_vl_engine *engine);
 MAGE_VL_API int32_t mage_vl_get_info(const mage_vl_engine *engine, mage_vl_info *info);
 MAGE_VL_API int32_t mage_vl_get_stats(const mage_vl_engine *engine, mage_vl_stats *stats);
 
-/* open_stream requires EMPTY. Enqueue windows before packets covering their frame
- * range. The first interval begins at frame 0; seeking/discontinuities require reset.
- * feed_packet consumes the entire original packet or none. On WOULD_BLOCK, drain
- * outputs / advance generation and retry the same packet; no silent frame dropping.
- * H.264 packets must preserve the source extradata, framing, timing and key flags.
- */
 MAGE_VL_API int32_t mage_vl_open_stream(mage_vl_engine *engine, const mage_vl_stream_info *stream);
-/* Finite PTS table, one time per display frame in strictly increasing order,
- * normalized to start at0. duration_s extends beyond the final frame timestamp.
- * Use contiguous [start,end) windows; empty windows are rejected. Nominal FPS is
- * metadata only. reset before switching stream modes. */
 MAGE_VL_API int32_t mage_vl_open_timed_stream(mage_vl_engine *engine,
     const mage_vl_stream_info *stream,const double *frame_times,size_t count,double duration_s);
 MAGE_VL_API int32_t mage_vl_enqueue_window(mage_vl_engine *engine,const mage_vl_time_window *window);
@@ -280,42 +341,18 @@ MAGE_VL_API int32_t mage_vl_enqueue_segment(mage_vl_engine *engine, const mage_v
 MAGE_VL_API int32_t mage_vl_feed_packet(mage_vl_engine *engine, const mage_vl_packet *packet);
 MAGE_VL_API int32_t mage_vl_finish_input(mage_vl_engine *engine); /* Idempotent decoder EOF flush. */
 
-/* next advances ready model work and generation synchronously; it returns the
- * number of newly queued text/event items, or a negative status. Zero means
- * this call queued no new output. Drain text and events after each call and retry
- * WOULD_BLOCK after draining. Use get_info to check whether input has ended and
- * whether segments or generation are pending. Before input ends, keep feeding
- * packets as available. After EOF, advance pending work until no segment remains.
- * Timed streams may also need a later playback time before work can advance.
- * feed_packet can decode future-window input between next calls. Only the oldest
- * uncancelled window can own LLM KV; later-window prefill waits for it to finish.
- * A call can include final prefill and is not a bounded-time/nonblocking operation.
- */
 MAGE_VL_API int32_t mage_vl_next(mage_vl_engine *engine);
-/* Timed playback variant: monotonic media time in [0,duration]. Earlier groups
- * may prefill; final-group work/summary waits for end_time_s. next() remains the
- * explicit unpaced/offline variant. Both can block during native model work. */
 MAGE_VL_API int32_t mage_vl_next_at(mage_vl_engine *engine,double media_time_s);
 
-/* Reads never execute models. read_text returns copied byte count (without NUL),
- * from one segment only, or 0 if empty. A chunk may split a UTF-8 character; clients
- * decode incrementally. Short reads retain the suffix. read_event returns 1 or 0.
- * Finished events may be read before all text is drained; queues are independent.
- */
 MAGE_VL_API int32_t mage_vl_read_text(mage_vl_engine *engine, uint8_t *dst, size_t capacity,
                                     mage_vl_text_info *info);
 MAGE_VL_API int32_t mage_vl_read_event(mage_vl_engine *engine, mage_vl_event *event);
 
-/* Serialized cancellation stops generation. Drain existing output and call next
- * as needed to deliver pending text and the cancellation event. Decoder continuity
- * and later plans survive. Abort does not interrupt an executing call. Reset clears
- * stream, decoder, KV, queues and stats while keeping the models loaded. */
 MAGE_VL_API int32_t mage_vl_abort(mage_vl_engine *engine, uint64_t segment_id);
 MAGE_VL_API int32_t mage_vl_reset(mage_vl_engine *engine);
-/* Configure an idle packet model before open_stream. JSON accepts the six LM
- * generation parameters with omission/null defaults 256/false/1/1/0/1.
- * Mage supports greedy only and repetition_penalty=1. Explicit sampling
- * fields require do_sample=true, which this adapter rejects as unsupported.
+
+/* Configure an idle packet model before open_stream. JSON accepts LM generation
+ * parameters with omission/null defaults (greedy, neutral penalties, default seed).
  * Packet word limits remain caller-owned creation options. */
 MAGE_VL_API int32_t mage_vl_configure_packet_generation(mage_vl_engine*, const char* parameters_json);
 
@@ -324,19 +361,50 @@ MAGE_VL_API int32_t mage_vl_configure_packet_generation(mage_vl_engine*, const c
 MAGE_VL_API int32_t mage_vl_get_default_max_new_tokens(mage_vl_engine *engine, uint32_t *out);
 
 /* Generic VLM request, after reset and before opening input. JSON contains a
- * text messages array (role/content) and the six LM parameters. An omitted or
- * null token budget uses the loaded model's default on every request.
- * The greedy adapter uses false/1/1/0/1 for other omitted parameters.
- * It applies no application word limit and does not insert summary instructions.
- */
+ * text messages array (role/content) and optional LM generation parameters
+ * (max_new_tokens, do_sample, temperature, top_p, top_k, repetition_penalty,
+ * presence_penalty, frequency_penalty, seed). Omitted/null defaults are greedy
+ * with neutral penalties. */
 MAGE_VL_API int32_t mage_vl_configure_request(mage_vl_engine *engine, const char *request_json);
 
-/* After reset/configure_request: copy one512x288 RGB8 image (512*288*3 bytes).
+/* After reset/configure_request: copy one 512x288 RGB8 image (512*288*3 bytes).
  * No video or JPEG round trip. next/read_text/read_event advance the same request.
  * Resize/file decoding is caller-owned; the Python file adapter uses Pillow BICUBIC.
  * Returns OK, ARGUMENT, STATE or a native error. All handle calls are serialized.
  */
 MAGE_VL_API int32_t mage_vl_start_image_rgb(mage_vl_engine* engine,const uint8_t* rgb,size_t bytes);
+MAGE_VL_API int32_t mage_vl_start_image_rgb_wh(mage_vl_engine* engine,const uint8_t* rgb,size_t bytes,int32_t width,int32_t height);
+
+
+/* ---------------- Live Streaming Incremental Session (G8.8) ----------------
+ * Accepts raw H.264 (codec_id=1) / H.265 (codec_id=2) compressed packets in memory
+ * (e.g. from GStreamer h264parse), runs parallel pixel+bitcost decode + ViT +
+ * G8.8 incremental KV prefill per packet group, and finishes with near-instant TTFT. */
+typedef struct mage_vl_live_session mage_vl_live_session_t;
+typedef int (*mage_vl_live_token_cb)(const char* utf8_delta, size_t bytes, int is_final, void* user_data);
+
+MAGE_VL_API int32_t mage_vl_live_begin(mage_vl_engine* engine,
+                                       int32_t codec_id,
+                                       int32_t width,
+                                       int32_t height,
+                                       const uint8_t* extradata,
+                                       size_t extradata_size,
+                                       const char* options_json,
+                                       mage_vl_live_session_t** out_session);
+MAGE_VL_API int32_t mage_vl_live_push_packet(mage_vl_live_session_t* session,
+                                             const uint8_t* data,
+                                             size_t size,
+                                             double pts_s,
+                                             int32_t is_keyframe);
+MAGE_VL_API int32_t mage_vl_live_finish(mage_vl_live_session_t* session,
+                                        const char* prompt,
+                                        int32_t max_new_tokens,
+                                        mage_vl_live_token_cb on_token,
+                                        void* user_data,
+                                        char** out_result_json);
+MAGE_VL_API void mage_vl_live_abort(mage_vl_live_session_t* session);
+MAGE_VL_API void mage_vl_live_destroy(mage_vl_live_session_t* session);
+MAGE_VL_API void mage_vl_live_free_string(char* str);
 
 #ifdef __cplusplus
 }

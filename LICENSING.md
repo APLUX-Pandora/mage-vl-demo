@@ -7,10 +7,11 @@
 | nlohmann JSON 3.12.0 | Compiled header implementation | MIT, full copyright and text retained |
 | Adapted NumPy 1.26.4 selection/trigonometric arithmetic | Compiled portions | BSD, full copyright and text retained |
 | Codec preprocessing adaptation | Compiled portions | Upstream metadata identifies MIT; applicable copyright and license notices remain controlling |
-| Default cafe video, sample clip and sample frame | Supplied modified media | MEVA dataset by Kitware Inc. and IARPA, CC BY 4.0. See the [media credits](demo/media/README.md) for the source, edits and full license. |
+| Bundled sample videos and sample frame (`samples/`) | Supplied demo media | Provided for local evaluation and demonstration; see [NOTICE](NOTICE) |
 | OpenCV 4.5.4, ICU 70.1, JPEG 2.1.2 and zlib | Statically linked in the native SDK | Their retained component licenses and notices continue to apply |
 | Patched FFmpeg 5.1 pixel/bitcost implementations | Replaceable, separately namespaced shared libraries | LGPL-2.1-or-later; [license and corresponding source](LICENSES/FFmpeg.md) |
-| Shared Pandora Runtime | Independent Runtime wheel and C header | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| Shared Pandora Runtime & OpenAI server (`pandora-runtime`, `pandora-openai`) | Independent wheels and C header | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| GStreamer plugins (`libgstpandoramagevl.so`, `libgstpandoraoverlay.so`) and `gstreamer/basics/` | Supplied binaries & scripts | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Qualcomm Genie | Statically linked vendor component | Supplied Qualcomm notices and terms apply |
 | Rust tokenizer dependencies | Statically linked components | [Retained open-source notices and licenses](sdk/lib/LICENSES/Genie-Rust-Tokenizer.txt) |
 | OpenSSL 3 crypto | Statically linked | Apache-2.0; retained copyright and license text in sdk/lib/LICENSES/OpenSSL.txt |

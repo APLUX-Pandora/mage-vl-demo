@@ -52,12 +52,14 @@ models/
 ├── SHA256SUMS
 ├── tokenizer.json
 ├── embedding.bin
+├── prefix/
+│   └── prefix_kvcache.bin
 └── targets/
     └── qcs8550_qnn248/
-        ├── veg.serialized.bin.aidem
-        ├── mage-vl_qnn248_qcs8550_cl4096_1_of_3.serialized.bin.aidem
-        ├── mage-vl_qnn248_qcs8550_cl4096_2_of_3.serialized.bin.aidem
-        └── mage-vl_qnn248_qcs8550_cl4096_3_of_3.serialized.bin.aidem
+        ├── vision.bin.aidem
+        ├── decoder_1_of_3.bin.aidem
+        ├── decoder_2_of_3.bin.aidem
+        └── decoder_3_of_3.bin.aidem
 ```
 
 The SDK reads `models.json`, checks that the shared resources and one complete target are present, and reports what is missing. `hf download` verifies each large file's checksum.

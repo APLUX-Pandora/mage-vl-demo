@@ -73,7 +73,7 @@ With a finite, monotonic `media_time` in `[0,duration]`, `next` may prefill earl
 ```python
 from pandora_mage_vl import VideoSource, VideoPacketModel
 
-source = VideoSource("demo/samples/cafe15.mp4")
+source = VideoSource("samples/videos/home_security_nvr.mp4")
 with VideoPacketModel("models", max_output_tokens=48, max_output_words=35,
                       do_sample=False, repetition_penalty=1.0) as model:
     model.open_stream(source.metadata, source.extradata, source.keyframes,
@@ -101,7 +101,7 @@ This snippet shows setup only; `demo/policy.py` is the complete loop and uses pu
 
 | Keys | Meaning |
 | --- | --- |
-| `abi_version`, `context_tokens`, `embedding_elements`, `visual_tokens_per_canvas`, `prefill_alignment_tokens` | ABI/profile: 1 / 4096 / 2560 / 144 / 128 |
+| `abi_version`, `context_tokens`, `embedding_elements`, `visual_tokens_per_canvas`, `prefill_alignment_tokens` | ABI/profile: 1 / 8192 / 2560 / 180 / 128 (v2; 1 / 4096 / 2560 / 144 / 128 in v1) |
 | `queued_segments` | Current plan count, including any finished plan not yet retired by next |
 | `stream_state` | 0 EMPTY, 1 OPEN, 2 EOF, 3 FAILED |
 | `active_segment_id` | Oldest plan ID, or `NO_SEGMENT` |
@@ -130,4 +130,4 @@ Stop reasons: 0 none, 1 EOS, 2 token cap, 3 word cap, 4 cancelled.
 
 `NO_SEGMENT` in native output is `2**64 - 1`. Public Python callers use packet methods rather than private ctypes structures. C widths and layouts are authoritative in [mage_vl.h](include/mage_vl.h).
 
-For a complete packet scheduling and UTF-8 example see [examples](../examples/README.md), `demo/source.py` (container demux) and `demo/policy.py` (scheduling/output ownership). Neither contains native model algorithms.
+For complete SDK and streaming usage examples, see [examples](../examples/README.md) and the [GStreamer Streaming Web Demo](../demo/gstreamer/README.md).

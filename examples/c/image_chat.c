@@ -1,4 +1,4 @@
-/* RGB8 input is 512x288, interleaved and already resized by the caller. */
+/* RGB8 input is 576x320 (16:9 canvas bucket), interleaved and already resized by the caller. */
 #include "mage_vl.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,14 +11,14 @@ int main(int argc, char **argv) {
         perror(argv[2]);
         return 1;
     }
-    unsigned char *rgb = malloc(512u * 288u * 3u);
+    unsigned char *rgb = malloc(576u * 320u * 3u);
     if (!rgb) {
         fclose(input);
         return 1;
     }
-    size_t bytes = fread(rgb, 1, 512u * 288u * 3u, input);
+    size_t bytes = fread(rgb, 1, 576u * 320u * 3u, input);
     int extra = fgetc(input); fclose(input);
-    if (bytes != 512u * 288u * 3u || extra != EOF) {free(rgb); return 2;}
+    if (bytes != 576u * 320u * 3u || extra != EOF) {free(rgb); return 2;}
     mage_vl_engine *model = NULL;
     mage_vl_options options;
     rc = mage_vl_default_options(&options);
@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     if (!model) rc = mage_vl_create_status();
     if (rc != 0) {fprintf(stderr, "%s\n", mage_vl_create_error()); goto cleanup;}
     rc = mage_vl_configure_request(model, "{\"messages\":[{\"role\":\"user\",\"content\":\"Describe the image.\"}],\"max_new_tokens\":16,\"do_sample\":false,\"repetition_penalty\":1.0}");
-    if (rc == 0) rc = mage_vl_start_image_rgb(model, rgb, bytes);
+    if (rc == 0) rc = mage_vl_start_image_rgb_wh(model, rgb, bytes, 576, 320);
     for (unsigned step = 0; rc == 0 && step < 1000; ++step) {
         int next = mage_vl_next(model);
         if (next < 0) {rc = next; break;}

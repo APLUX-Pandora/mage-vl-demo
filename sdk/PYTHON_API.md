@@ -1,6 +1,6 @@
 # Python API
 
-`pandora_mage_vl` · Text, image and video requests through the Mage-VL SDK.
+`pandora_mage_vl` · Text, image and video requests through the Mage-VL SDK (G8.6).
 
 <a id="1-quick-start"></a>
 
@@ -16,7 +16,7 @@ with LanguageModel.from_pretrained("models") as model:
         [{
             "role": "user",
             "content": [
-                {"type": "video", "video": "demo/samples/cafe15.mp4"},
+                {"type": "video", "video": "samples/videos/home_security_nvr.mp4"},
                 {"type": "text", "text": "Summarize the visible actions in this video."},
             ],
         }],
@@ -38,28 +38,31 @@ The context manager closes the model and its automatically created default Runti
 
 | Entry / complete public signature | Purpose | Return | Example |
 | --- | --- | --- | --- |
-| `LanguageModel(model_dir, *, runtime=None)` | Construct a local model; equivalent to the preferred factory below. | `LanguageModel` | Quick start above uses the factory. |
-| `LanguageModel.from_pretrained(model_dir, *, runtime=None)` | Load a local package with one complete matching target. | `LanguageModel` | [Image](../examples/python/image_chat.py) |
-| `model.generate(messages, *, max_new_tokens=None, do_sample=None, temperature=None, top_p=None, top_k=None, repetition_penalty=None, return_audio=False, past_key_values=None, video_target_canvas=None, video_group_size=None, video_images_per_group=None)` | Run a synchronous independent request or one explicit cache turn. | `GenerationResult` | [Text](../examples/python/text_chat.py), [image](../examples/python/image_chat.py), [video](../examples/python/video_chat.py) |
-| `model.generate_stream(messages, *, max_new_tokens=None, do_sample=None, temperature=None, top_p=None, top_k=None, repetition_penalty=None, return_audio=False, past_key_values=None, video_target_canvas=None, video_group_size=None, video_images_per_group=None)` | Reserve one request and return its context-managed Unicode update iterator. Work advances during iteration. | `GenerationStream`, yielding `GenerationUpdate` | [Streaming example](#lifecycle) |
+| `LanguageModel(model_dir, *, runtime=None, max_concurrency=1, async_init=False)` | Construct a local model; equivalent to the preferred factory below. | `LanguageModel` | Quick start above uses the factory. |
+| `LanguageModel.from_pretrained(model_dir, *, runtime=None, max_concurrency=1, async_init=False)` | Load a local package with one complete matching target. | `LanguageModel` | [Image](../examples/python/02_image_chat.py), [Async init](../examples/python/01_text_chat.py) |
+| `model.generate(messages, *, max_new_tokens=None, do_sample=None, temperature=None, top_p=None, top_k=None, repetition_penalty=None, presence_penalty=None, frequency_penalty=None, seed=None, return_audio=False, past_key_values=None, video_target_canvas=None, video_group_size=None, video_images_per_group=None)` | Run a synchronous independent request or one explicit cache turn. | `GenerationResult` | [Text](../examples/python/01_text_chat.py), [image](../examples/python/02_image_chat.py), [video](../examples/python/04_video_chat.py) |
+| `model.generate_stream(messages, *, max_new_tokens=None, do_sample=None, temperature=None, top_p=None, top_k=None, repetition_penalty=None, presence_penalty=None, frequency_penalty=None, seed=None, return_audio=False, past_key_values=None, video_target_canvas=None, video_group_size=None, video_images_per_group=None)` | Reserve one request and return its context-managed Unicode update iterator. Work advances during iteration. | `GenerationStream`, yielding `GenerationUpdate` | [Streaming example](#lifecycle) |
 | `model.close()` | Checked synchronous release after streams and caches; repeated successful close is harmless. | `None` | Quick-start `with` calls it automatically. |
-| `DynamicCache()` | Create an initially unbound, explicit native KV conversation lease. | `DynamicCache` | [Three-turn cache](../examples/python/kv_cache_chat.py) |
-| `cache.status()` | Query committed native KV state after closing the stream. | `dict` | [Cache status fields](LM_REFERENCE.md#conversation-policy) |
+| `DynamicCache()` | Create an initially unbound, explicit native KV conversation lease. | `DynamicCache` | [Three-turn cache](../examples/python/05_multi_turn.py) |
+| `cache.query()` | Return Plan-A context accounting (`turns`, `logical_history_tokens`, `system_tokens`, `turn_tokens`, `context_capacity`, `context_usable_tokens`, `remaining_tokens`, `valid`). | `dict` | [Context control](../examples/python/05_multi_turn.py) |
+| `cache.reset()` | Clear the entire conversation KV cache (including `system`) on this cache's slot immediately without touching NPU compute or other concurrent slots. Also recovers an invalidated (`valid=False`) cache. | `None` | [Context control](../examples/python/05_multi_turn.py) |
+| `cache.status()` | Query detailed native KV lease status (`cache_id`, `cached_tokens`, `backend_tokens`, `reused_tokens`, `system_tokens`, `turn_tokens`, etc.) after closing the stream. | `dict` | [Cache status fields](LM_REFERENCE.md#conversation-policy) |
 | `cache.close()` | Release the lease before model teardown; idempotent after success. | `None` | Cache example's `with` block |
 | `stream.close()` | Wait for serialized work and discard the reserved request; safe on early loop exit. | `None` | [Lifecycle](#lifecycle). |
 
-Properties have no call arguments: `model.capabilities` returns a read-only capability record; `model.generation_config` is a read-only mapping with the loaded model’s default generation budget; `model.runtime` returns the Runtime supplied at load time, or `None` when the model owns its default settings. `stream.result` returns the final `GenerationResult` only after a terminal update (or confirmed cancellation of a started stream); before then it raises `BusyError`.
-
-For an already loaded `model` in the same activated environment, query supported capabilities using the actual public properties:
+Properties have no call arguments: `model.capabilities` returns a read-only capability mapping (supporting both `model.capabilities["async_init"]` and `model.capabilities.async_init`); `model.generation_config` is a read-only mapping with the loaded model’s default generation budget; `model.runtime` returns the Runtime supplied at load time, or `None` when the model owns its default settings. `stream.result` returns the final `GenerationResult` only after a terminal update (or confirmed cancellation of a started stream); before then it raises `BusyError`.
 
 ```python
-print(model.capabilities.input_types)            # ('text', 'image', 'video')
-print(model.capabilities.output_types)           # ('text',)
-print(model.capabilities.generation_parameters)  # ('max_new_tokens', 'do_sample', 'repetition_penalty')
+print(model.capabilities["inputs"])                 # ('text', 'image', 'video')
+print(model.capabilities["outputs"])                # ('text',)
+print(model.capabilities["max_concurrency"])        # 1 (or configured K)
+print(model.capabilities["async_init"])             # False (or True when enabled)
+print(model.capabilities["cache_reset"])            # True
+print(model.capabilities["generation_parameters"])
 print(dict(model.generation_config))
 ```
 
-[All Python/C examples](../examples/README.md) are indexed separately. `VideoPacketModel(model_dir, *, runtime=None, max_output_tokens=256, max_output_words=60, do_sample=None, repetition_penalty=None)` is the lower-level timed-packet extension; its methods, parameters and outputs are specified in the separate [packet reference](ADVANCED_VIDEO_API.md). `resolve_model_dir(model_dir=None)` is a path-resolution helper returning `pathlib.Path`, also documented there. Hardware classes and their support limits belong to [Runtime](RUNTIME_API.md), not generation parameters.
+[All Python/C examples](../examples/README.md) are indexed separately. `VideoPacketModel(model_dir, *, runtime=None, max_output_tokens=256, max_output_words=60, do_sample=None, repetition_penalty=None)` is the lower-level timed-packet extension; its methods, parameters and outputs are specified in the separate [packet reference](ADVANCED_VIDEO_API.md).
 
 <a id="3-parameters"></a>
 
@@ -71,36 +74,30 @@ The loading rows apply to the constructor and `from_pretrained`; generation rows
 
 | Parameter | Type | Required / default; omitted or None result | Valid values / range / unit / restriction |
 | --- | --- | --- | --- |
-| `model_dir` | `str`, `os.PathLike` or `None` | Positional argument required. Explicit `None` resolves `MAGE_VL_MODELS`, then `./models`, then one unique immediate child package. | Local package root containing `models.json`, common resources and one complete target for the detected SoC. Relative paths use the caller's working directory and expand `~`. Multiple compatible complete targets raise an error. [Path rules](../docs/MODEL_SETUP.md). |
-| `runtime` | This SDK's `Runtime` or `None` | Optional keyword-only; omitted/None creates a model-owned default Runtime. | CPU `default`, burst, normal priority, device 0; activity RPC control latency internally 100 microseconds. A supplied Runtime is caller-owned and closes after its model. [Runtime values](RUNTIME_API.md). |
-| `messages` | Nonempty `list` or `tuple` of message mappings | Required; None/empty is invalid. | Each message has exactly `role` and `content`; supported role values below. Optional initial system, alternating user/assistant, final user. Only explicit messages are supplied; no implicit history. |
-| `role` | `str` | Required in every message. No None. | `system` = initial instruction; `user` = input/question; `assistant` = supplied previous answer. No other role. Missing initial system uses `You are a helpful assistant.` |
-| `content` | `str` or nonempty ordered `list`/`tuple` of item mappings | Required per message; None invalid. | Text must be nonempty after stripping except visual-only final user input. No NUL, invalid UTF-8 or model control markers. Text pieces concatenate without inserted separators. Item values below. |
-| Item `type` | `str` | Required per content item. No default/None. | `text` = text fragment, `image` = local JPEG/PNG, `video` = supported local video. Exactly `type` and its matching value field are permitted. `audio` is unsupported. |
-| Item `text` | `str` | Required when type is `text`. | Included verbatim as message text; same text restrictions apply. For video, place instruction text after the video item in the final user content list. |
-| Item `image` | `str` or `os.PathLike` | Required for type `image`; None invalid. | One local nonanimated JPEG/PNG, nonempty and at most 64 MiB / 16,777,216 pixels. RGB BICUBIC resize to 512×288, without EXIF rotation or padding. |
-| Item `video` | `str` or `os.PathLike` | Required for type `video`; None invalid. | One finite local H.264 MP4/MOV, one video stream, valid presentation/decode timestamps and initial keyframe. H.265 and URLs unsupported. No fixed FPS or 15/30-second duration requirement; bounded compressed packets/timing metadata up to 256 MiB. See [codec parameters](../docs/video-codec/README.md). |
-| `max_new_tokens` | `int` excluding bool, or `None` | Optional; omission or None uses the model package’s token budget. Demo examples explicitly use 64. | 1..4094; input, retained KV and output reserve must fit4096. No silent truncation. |
-| `do_sample` | `bool` or `None` | Optional; omitted/None = **False**. | False is supported; True raises UnsupportedFeatureError. Invalid types raise InputError. |
-| `temperature` | Number or `None` | Optional; omitted/None = **1.0**, inactive in greedy mode. | Positive finite value; explicit non-None requires do_sample=True. This adapter does not support sampling. |
-| `top_p` | Number or `None` | Optional; omitted/None = **1.0**, inactive in greedy mode. | Finite value in(0,1]; explicit non-None requires do_sample=True. Sampling is unsupported. |
-| `top_k` | `int` excluding bool, or `None` | Optional; omitted/None = **0** (no top-k filtering). | Nonnegative uint32; explicit0 is supplied, not omission. Non-None requires do_sample=True; sampling is unsupported. |
-| `repetition_penalty` | Number or `None` | Optional; omitted/None = **1.0** (no extra penalty). | Positive finite value; this adapter supports explicit1.0 only. Other values raise UnsupportedFeatureError. |
-| `return_audio` | `bool` | Optional; False. Omission returns `audio=None`; None is invalid. | Only False supported; True raises `UnsupportedFeatureError`. |
-| `past_key_values` | This SDK's `DynamicCache` or `None` | Optional; omitted/None means an independent request. | First use binds one model/process. Cached follow-ups accept one new user message with text or one image/video plus text; no replayed history. See [cache contract](LM_REFERENCE.md#conversation-policy). |
-| `video_target_canvas` | positive uint32 `int` excluding bool, or None | Optional; omitted/None = **12**. | Total canvas upper budget; divisible by `video_images_per_group` and must fit remaining context/memory. New video requests only. |
-| `video_group_size` | positive uint32 `int` excluding bool, or None | Optional; omitted/None = **20**. | Candidate frames per temporal group, divisible by `video_images_per_group`; not source FPS. New video requests only. |
-| `video_images_per_group` | positive uint32 `int` excluding bool, or None | Optional; omitted/None = **4**. | Configurable canvases per group, at most both counts above by the divisibility rule. New video requests only. |
+| `model_dir` | `str`, `os.PathLike` or `None` | Positional argument required. Explicit `None` resolves `MAGE_VL_MODELS`, then `./models`, then one unique immediate child package. | Local package root containing `models.json`, common resources and one complete target for the detected SoC. [Path rules](../docs/MODEL_SETUP.md). |
+| `runtime` | This SDK's `Runtime` or `None` | Optional keyword-only; omitted/None creates a model-owned default Runtime. | CPU `default`, burst, normal priority, device 0. [Runtime values](RUNTIME_API.md). |
+| `max_concurrency` | positive `int` excluding `bool` | Optional keyword-only; default **`1`**. | Integer in `[1, 64]`; `<= 0`, `bool`, or non-int raises `InputError`. `1` runs the single-lane path; `>= 2` enables G8.6 `SlotScheduler` with `hot_slots=1` (1 DSP PD hot slot + CPU DDR cold slots via `saveHotSlot`/`loadHotSlot`, avoiding `QnnMem_register 8003` on 32-bit DSP PD platforms such as QCS8550/QCS8625/QCS8275; IQ10-class >4 GB DSP VA platforms may use `hot_slots=max_concurrency`). Exposed in `model.capabilities["max_concurrency"]`. |
+| `async_init` | `bool` | Optional keyword-only; default **`False`**. | Must be `bool`; non-bool (e.g. `1`, `"true"`, `None`) raises `InputError`. Encrypted model packages remain `"allow-async-init": false`. When `True`, the SDK overrides `allow-async-init: true` and `groupContext.share_resources: false` strictly in memory (zero disk writes) to accelerate multi-shard QNN HTP initialization. Exposed in `model.capabilities["async_init"]`. |
+| `messages` | Nonempty `list` or `tuple` of message mappings | Required; None/empty is invalid. | Each message has exactly `role` and `content`. Optional initial `system`, alternating `user`/`assistant`, final `user`. Only explicit messages are supplied; no implicit history. |
+| `role` | `str` | Required in every message. No None. | `system`, `user`, `assistant`. Missing initial `system` uses `You are a helpful assistant.` |
+| `content` | `str` or nonempty ordered `list`/`tuple` of item mappings | Required per message; None invalid. | Text must be nonempty after stripping except visual-only final user input. No NUL, invalid UTF-8 or model control markers. |
+| Item `type` | `str` | Required per content item. | `text`, `image` (JPEG/PNG auto-bucketed via RGB BICUBIC to `448×448`, `512×384`, `384×512`, `576×320`, or `320×576`), `video` (finite local H.264/H.265 MP4/MOV). `audio` is unsupported. |
+| `max_new_tokens` | `int` excluding `bool`, or `None` | Optional; omission or None uses the loaded model’s default token budget (`256`). Demo examples explicitly use `64`. | `1..(context - 2)` (`1..8190` in v2); input, retained KV and output reserve must fit the loaded model context (`8192` in v2). No silent truncation. |
+| `do_sample` | `bool` or `None` | Optional; omitted/None = **`False`** (deterministic greedy argmax). | `False` or `True`. Invalid types raise `InputError`. |
+| `temperature` | Number or `None` | Optional; omitted/None = **`1.0`**, inactive when `do_sample=False`. | Positive finite value; explicit non-None requires `do_sample=True` (otherwise raises `InputError`). |
+| `top_p` | Number or `None` | Optional; omitted/None = **`1.0`**, inactive when `do_sample=False`. | Finite value in `(0, 1]`; explicit non-None requires `do_sample=True`. |
+| `top_k` | `int` excluding `bool`, or `None` | Optional; omitted/None = **`0`** (no top-k filtering). | Nonnegative uint32; explicit non-None requires `do_sample=True`. |
+| `repetition_penalty` | Number or `None` | Optional; omitted/None = **`1.0`** (neutral). | Positive finite value; applies over the trailing 64-token window of full input + generated tokens (active in greedy and sampling modes). |
+| `presence_penalty` | Number or `None` | Optional; omitted/None = **`0.0`** (neutral). | Finite value in `[-2.0, 2.0]`; OpenAI semantics on generated tokens in the trailing window. |
+| `frequency_penalty` | Number or `None` | Optional; omitted/None = **`0.0`** (neutral). | Finite value in `[-2.0, 2.0]`; OpenAI semantics on generated tokens in the trailing window. |
+| `seed` | `int` excluding `bool`, or `None` | Optional; omitted/None uses Genie's default **`42`**. | Signed 32-bit integer. Reseeds per request for deterministic sampling across single-lane and concurrent runs. Accepted without error in greedy mode. |
+| `return_audio` | `bool` | Optional; `False`. | Only `False` supported; `True` raises `UnsupportedFeatureError`. |
+| `past_key_values` | This SDK's `DynamicCache` or `None` | Optional; omitted/None means an independent request. | First use (or first use after `cache.reset()`) accepts `[optional system, optional user/assistant history..., user]`; follow-up turns accept one new `user` message. |
+| `video_target_canvas` | positive uint32 `int` or `None` | Optional; omitted/None = **`12`**. | Divisible by `video_images_per_group`. New video requests only. |
+| `video_group_size` | positive uint32 `int` or `None` | Optional; omitted/None = **`20`**. | Divisible by `video_images_per_group`. New video requests only. |
+| `video_images_per_group` | positive uint32 `int` or `None` | Optional; omitted/None = **`4`**. | Canvases per group. New video requests only. |
 
-See the separate [video codec README](../docs/video-codec/README.md) for calculation, actual-frame limits and a complete 15-second example.
-
-Each request resolves an omitted or None token budget from the loaded model. Other defaults for this greedy adapter are False, 1.0, 1.0, 0 and 1.0. Explicit temperature/top_p/top_k require do_sample=True; greedy calls reject them even when their value is neutral. Sampling and nonneutral repetition penalties remain unsupported.
-
-The Demo examples explicitly use max_new_tokens=64, do_sample=False and repetition_penalty=1.0. The Web uses48tokens/35words for15-second windows and64tokens/60words for30-second windows, with the same greedy/no-extra-penalty behavior. Its validated token/word controls are passed to the packet SDK. These application presets do not replace the SDK defaults. Codec12/20/4 and model tokenizer/chat/BOS/EOS/RoPE/capacity are unchanged.
-
-**Language and dynamic choices:** Mage exposes no `language`, `speaker`, voice/style parameter or language-code/`auto` enumeration, and no speaker/language query API. Do not pass such keywords, including `language=None`. The Demo asks for English using its instruction text; this is a caller instruction, not an SDK language default. Use `model.capabilities` above for the supported input/output/control set, not invented language or voice lists.
-
-One image or video is allowed, only in the final user message. Replayed media history, multiple new visuals in one request and audio input are unsupported. With explicit DynamicCache, previously committed visual context stays in native KV. For video understanding, place the video before instruction text; text-before-video can produce numeric/timestamp-only answers and is outside the supported scope. The adapter preserves order and does not reorder across messages. Image order remains supported as supplied. Video descriptions may misidentify actions or relationships; generated descriptions are not ground-truth annotations. The 4096-token context covers visual tokens and output reserve; this file interface does not concatenate separate window answers into one conversation.
+**SDK defaults vs Demo preset**: SDK defaults are deterministic greedy decoding (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=None -> 42`). Each request is independent and never inherits previous requests' sampling parameters. The Demo examples explicitly pass `max_new_tokens=64, do_sample=False, repetition_penalty=1.0`.
 
 <a id="4-results-and-cleanup"></a>
 
@@ -108,34 +105,28 @@ One image or video is allowed, only in the final user message. Replayed media hi
 
 ### `GenerationResult`
 
-The result contains only the new answer.
-
 | Field / value | Meaning |
 | --- | --- |
 | `text: str` | Newly generated answer, without replaying the input. |
 | `audio: None` | No generated speech/audio. |
 | `finish_reason="stop"` | Natural model end-of-sequence. |
-| `finish_reason="length"` | Output token budget reached; can truncate a sentence. It does not alone indicate a semantic error. |
+| `finish_reason="length"` | Output token budget reached. |
 | `finish_reason="cancelled"` | Confirmed cancellation of a started request. |
-| `is_complete: bool` | True exactly when finish_reason is `stop`; not a content-accuracy certificate. |
-
-Inference failures raise exceptions rather than success results. `GenerationUpdate(text, delta, finish_reason=None)` has accumulated `text`, newly emitted Unicode `delta`, and None while active or one of the terminal values above. Its `is_final` property is true once a finish reason exists.
+| `is_complete: bool` | `True` exactly when `finish_reason == "stop"`. |
 
 ### Errors
 
-| Exception | Meaning / handling |
-| --- | --- |
-| `InputError` (also `ValueError`) | Invalid messages, media, type or context/output budget; correct the input. |
-| `UnsupportedFeatureError` | Unsupported role, media capability or explicit control; do not silently retry with different defaults. |
-| `BusyError` | Active request/cache, conflicting operation or a final result requested too early; respect owner/close order. |
-| `ClosedError` | An operation on a closed model/stream/cache. |
-| `InferenceError` | Model loading/execution/native failure or failure to produce a final result; close/recreate as needed. |
+All SDK exceptions inherit from `GenerationError` (`RuntimeError`) and expose a read-only `.category` attribute (`input`, `unsupported`, `busy`, `closed`, `resource`, `authorization`, `backend`, `internal`) matching the C ABI error codes:
 
-These derive from `GenerationError` (`RuntimeError`) and can include `native_code` and `operation`. Low-level packet/path/checked-cleanup calls can raise the public `SDKError` with `.status`; see [packet errors](ADVANCED_VIDEO_API.md#abort-reset-and-errors). Unknown Python keywords raise `TypeError`. A cleanup error is not successful release: preserve the failed owner, do not reuse it or repeatedly retry destruction. Native diagnostics describe the failure; they do not certify generated content.
+| Exception | `.category` | Meaning / handling |
+| --- | --- | --- |
+| `InputError` (also `ValueError`) | `"input"` | Invalid messages, media, parameter type/range, or context/output budget. |
+| `UnsupportedFeatureError` | `"unsupported"` | Unsupported role, media capability or explicit control. |
+| `BusyError` | `"busy"` | Active request/cache conflict, concurrent call on the same `DynamicCache`, `cache.reset()` during active generation, or all concurrency slots occupied. |
+| `ClosedError` | `"closed"` | Operation on a closed model, stream, or cache. |
+| `InferenceError` | `"backend"` / `"resource"` / `"authorization"` / `"internal"` | Native loading, authorization, or execution failure. |
 
 ### Lifecycle
-
-Use the following loop with a loaded model and valid `messages` in the same activated environment. This example uses the loaded model’s default token budget.
 
 ```python
 with model.generate_stream(messages) as stream:
@@ -144,19 +135,87 @@ with model.generate_stream(messages) as stream:
     result = stream.result
 ```
 
-Updates contain Unicode `delta`, accumulated `text` and `finish_reason=None` while active. Exactly one terminal update is produced. Read `stream.result` after consuming the stream. Early `close()` waits for serialized native work and discards request state. Close streams, then caches, then models, and finally caller-owned Runtime. Do not close a model with a live cache or active stream.
+Close streams, then caches, then models, and finally any caller-owned Runtime. Do not close a model while any stream or cache is still open.
 
-### Concurrency
+### Concurrency (`max_concurrency`)
 
-Requests/iteration on one model are serialized; conflicting concurrent requests are rejected. One native model per process is supported. Handles are process-local: initialize after spawn/exec, never reuse inherited handles after fork. Loading, status and teardown require caller synchronization. Ordinary requests have no implicit history.
+- `max_concurrency=1` (default): single-lane serialized path, identical behavior to v1.0.0.
+- `max_concurrency > 1`: single model instance backed by G8.6 `SlotScheduler` (`hot_slots=1` + CPU DDR cold slots):
+  - Multiple threads may call `generate` / `generate_stream` concurrently on stateless requests (interleaved streaming; excess requests wait FIFO).
+  - Up to `max_concurrency` `DynamicCache` instances may run multi-turn conversations concurrently without KV cross-talk; concurrent requests targeting the *same* `DynamicCache` raise `BusyError`.
+  - Vision encoding runs atomically between LM time slices via `runExclusiveNpu`.
+  - Cancellation or error on one lane affects only that lane.
+- One native model instance per process is supported; handles are process-local and must not be reused after `fork()`.
 
 <a id="5-advanced-usage"></a>
 
 ## Advanced
 
-<a id="conversation-policy"></a>
-Use `DynamicCache` only for explicit native KV reuse. First use binds it to one model/process; follow-up turns accept exactly one new user message, optionally with one new image or video. A natural EOS commits a reusable turn. Budget termination, cancellation or execution failure ends that chain. Input preflight errors leave the committed context unchanged. Close the cache before unrelated requests or model teardown. See [complete cache ownership, diagnostics and recovery](LM_REFERENCE.md#conversation-policy) and [three-turn example](../examples/python/kv_cache_chat.py).
+### Explicit KV cache control (Plan A)
 
-The Web Demo deliberately uses independent windows without DynamicCache. That application choice does not remove native context support.
+`DynamicCache` exposes two minimal primitives for caller-controlled context management without implicit truncation or summarization:
 
-[Shared Runtime API](RUNTIME_API.md) covers hardware settings and explicit close order. [Packet API](ADVANCED_VIDEO_API.md) documents `VideoPacketModel` for timed packet input through this same native library; [C ABI](../docs/C_ABI.md) documents native integration. These extensions do not require Web or a second inference engine.
+- **`cache.query()`** returns:
+  - `turns` (`int`): committed turn count
+  - `logical_history_tokens` (`int`): total committed history tokens in KV
+  - `system_tokens` (`int`): token count of the `system` segment
+  - `turn_tokens` (`list[int]`): per-turn token counts (including chat template tokens), oldest to newest, satisfying `system_tokens + sum(turn_tokens) == logical_history_tokens`
+  - `context_capacity` (`int`), `context_usable_tokens` (`int`), `remaining_tokens` (`int`), `valid` (`bool`)
+- **`cache.reset()`** immediately clears the entire conversation KV cache (including `system`) on this cache's slot without touching NPU compute or interrupting other concurrent lanes. After `reset()`, `turns == 0`, `system_tokens == 0`, `turn_tokens == []`, `logical_history_tokens == 0`, `valid == True`, and the next turn starts fresh (allowing a new `system` prompt or trimmed history via `cache_seed_history`). Calling `reset()` while a stream is active on the same cache raises `BusyError` without mutating state. Calling `reset()` on an invalidated (`valid=False`) cache recovers it to an empty valid state.
+
+Self-service oldest-turn trimming pattern (see [examples/python/05_multi_turn.py](../examples/python/05_multi_turn.py)):
+
+```python
+def trim_oldest_turns(turns, turn_tokens, drop_fraction=0.5):
+    target = sum(turn_tokens) * drop_fraction
+    freed, drop = 0, 0
+    while drop < len(turns) - 1 and freed < target:
+        freed += turn_tokens[drop]
+        drop += 1
+    return turns[drop:]
+
+info = cache.query()
+if info["remaining_tokens"] < 512:
+    kept = trim_oldest_turns(history, info["turn_tokens"])
+    cache.reset()
+    # Pass [{"role": "system", ...}, *kept_messages, new_user_msg] on the next generate(..., past_key_values=cache)
+```
+
+### Optional async initialization (`async_init=True`)
+
+Pass `async_init=True` to `LanguageModel.from_pretrained("models", async_init=True)` to accelerate multi-shard QNN HTP context loading in memory without modifying encrypted model files. See [examples/python/01_text_chat.py](../examples/python/01_text_chat.py).
+
+[Shared Runtime API](RUNTIME_API.md) covers hardware settings and explicit close order. [Packet API](ADVANCED_VIDEO_API.md) documents `VideoPacketModel`; [C ABI](../docs/C_ABI.md) documents native integration.
+
+
+### Unified Video Preprocessing, `video_options`, Token Counting, and KV Snapshots
+
+Powered by `pandora-video` (parallel pixel + bitcost patched FFmpeg decoding), `LanguageModel` supports video file inputs under both `max_concurrency=1` and `max_concurrency>=2`:
+
+### `video_options` (Codec Bitcost Mode)
+
+Pass `video_options={...}` to `generate()`, `generate_stream()`, `preprocess_video()`, or `count_tokens()` (or per content item `{"type": "video", "video": path, "video_options": {...}}`):
+
+| Key | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `mode` | `str` | `"codec"` | Must be `"codec"` (`"frames"` raises `UnsupportedFeatureError`) |
+| `target_canvases` | `int` | `12` | Positive, divisible by `images_per_group`, `target_canvases * tokens_per_canvas < context_tokens` (up to `32` in v2 `CL=8192`) |
+| `group_size` | `int` | `20` | Positive candidate frames per group, divisible by `images_per_group` |
+| `images_per_group` | `int` | `4` | Positive canvases per group |
+| `start_s` | `float \| None` | `None` | Optional start timestamp in seconds (`>= 0`) |
+| `end_s` | `float \| None` | `None` | Optional end timestamp in seconds (`> start_s`) |
+
+Frame-sampling keys from non-codec VLMs (`fps`, `max_frames`, `min_frames`, `sampling`) raise `UnsupportedFeatureError`.
+
+### Open Preprocessing & Token Budgeting Methods
+
+- `model.inspect_video(path) -> dict`: Fast MP4/MOV container probe (`< 20 ms`, zero pixel decoding).
+- `model.preprocess_video(path, *, video_options=None, include_frames=False) -> VideoPreprocessResult`: Runs demux + parallel pixel/bitcost decode + codec canvas packing without invoking ViT/LM; returns `visual_units`, `estimated_video_tokens`, `statistics`, and optional RGB8 canvases `(N, H, W, 3)` in the selected aspect-ratio bucket (e.g. `(N, 320, 576, 3)` for 16:9).
+- `model.count_tokens(messages, *, video_options=None, past_key_values=None, max_new_tokens=None) -> dict`: Estimates prompt + video visual tokens and context fit without decoding video pixels.
+
+### Persistent KV Snapshots
+
+- `cache.save(dir_path) -> dict`: Atomically persists Genie KV session (`kv.bin`) + metadata (`cache_meta.json`) to a new directory.
+- `DynamicCache.load(dir_path, model) -> DynamicCache`: Restores a saved conversation snapshot onto a live model slot (works in both `max_concurrency=1` and `max_concurrency>=2`).
+
+See also: [Video Preprocessing Options (`VIDEO_OPTIONS.md`)](../docs/VIDEO_OPTIONS.md) for full parameter ranges, long-video auto-downsampling behavior, and concurrent `video_affinity` tuning.

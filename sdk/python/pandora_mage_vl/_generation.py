@@ -7,37 +7,47 @@ from types import MappingProxyType
 
 
 class GenerationError(RuntimeError):
-    def __init__(self, message, *, native_code=None, operation=None):
+    _category = "internal"
+
+    def __init__(self, message, *, native_code=None, operation=None, category=None):
         super().__init__(message)
         self.native_code = native_code
         self.operation = operation
+        if category is not None:
+            self._category = category
+
+    @property
+    def category(self):
+        return self._category
 
 
 class InputError(GenerationError, ValueError):
-    pass
+    _category = "input"
 
 
 class UnsupportedFeatureError(GenerationError):
-    pass
+    _category = "unsupported"
 
 
 class BusyError(GenerationError):
-    pass
+    _category = "busy"
 
 
 class ClosedError(GenerationError):
-    pass
+    _category = "closed"
 
 
 class InferenceError(GenerationError):
-    pass
+    _category = "backend"
 
 
 @dataclass(frozen=True)
 class GenerationResult:
     text: str
-    audio: object
-    finish_reason: str
+    audio: object = None
+    finish_reason: str = "stop"
+    thinking: str = ""
+    statistics: object = MappingProxyType({})
 
     @property
     def is_complete(self):
@@ -49,10 +59,30 @@ class GenerationUpdate:
     text: str
     delta: str
     finish_reason: str | None = None
+    thinking: str = ""
+    thinking_delta: str = ""
+    audio_delta: object = None
+    statistics: object = None
 
     @property
     def is_final(self):
         return self.finish_reason is not None
+
+
+@dataclass(frozen=True)
+class VideoPreprocessResult:
+    mode: str
+    metadata: object
+    applied_options: object
+    frame_indices: tuple
+    frame_timestamps_s: tuple
+    frame_count: int
+    width: int
+    height: int
+    visual_units: int
+    estimated_video_tokens: int
+    statistics: object
+    frames: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +93,23 @@ class GenerationCapabilities:
     generation_parameters: tuple
     max_concurrent_requests: int = 1
     max_instances_per_process: int = 1
+    max_concurrency: int = 1
+    async_init: bool = False
+    cache_reset: bool = True
+    cache_query: bool = True
+
+
+ALL_GENERATION_PARAMETERS = (
+    "max_new_tokens",
+    "do_sample",
+    "temperature",
+    "top_p",
+    "top_k",
+    "repetition_penalty",
+    "presence_penalty",
+    "frequency_penalty",
+    "seed",
+)
 
 
 def prepare_request(prompt, messages, parameters, supported):
@@ -81,7 +128,7 @@ def prepare_request(prompt, messages, parameters, supported):
             raise InputError("Message role must be a string")
         if role not in ("system", "user", "assistant"):
             raise UnsupportedFeatureError(f"Unsupported message role: {role}")
-        if not isinstance(content, str) or not content.strip() or "\0" in content:
+        if not isinstance(content, str) or "\0" in content or (role != "system" and not content.strip()):
             raise InputError("Message content must be nonempty text without NUL")
         try:
             content.encode("utf-8")
@@ -91,6 +138,7 @@ def prepare_request(prompt, messages, parameters, supported):
             raise InputError("Model control markers must not occur in message content")
         if role == "system":
             valid = index == 0
+            content = content.strip()
         elif role == "user":
             valid = previous in (None, "system", "assistant")
         else:
@@ -108,40 +156,54 @@ def resolve_generation(parameters, supported=None):
     explicit = {k: v for k, v in parameters.items() if v is not None}
     for key, value in explicit.items():
         if key == "do_sample":
-            valid = isinstance(value, bool)
-        elif key in ("max_new_tokens", "top_k"):
-            valid = isinstance(value, int) and not isinstance(value, bool) and value >= (1 if key == "max_new_tokens" else 0)
-            if key == "top_k": valid = valid and value <= 0xffffffff
+            valid = type(value) is bool
+        elif key == "max_new_tokens":
+            valid = type(value) is int and value >= 1
+        elif key == "top_k":
+            valid = type(value) is int and 0 <= value <= 0xFFFFFFFF
+        elif key == "seed":
+            valid = type(value) is int and -(2**31) <= value <= 2**31 - 1
+        elif key in ("presence_penalty", "frequency_penalty"):
+            valid = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and -2.0 <= value <= 2.0
+            )
         else:
-            valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+            valid = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                and value > 0
+            )
             if key == "top_p":
-                valid = valid and value <= 1
+                valid = valid and value <= 1.0
         if not valid:
             raise InputError(f"Invalid {key}")
-    if not explicit.get("do_sample", False) and any(k in explicit for k in ("temperature", "top_p", "top_k")):
+    if not explicit.get("do_sample", False) and any(
+        k in explicit for k in ("temperature", "top_p", "top_k")
+    ):
         raise InputError("Explicit sampling parameters conflict with do_sample=False")
-    if explicit.get("do_sample", False):
-        raise UnsupportedFeatureError("Sampling is not supported by this Mage adapter")
-    if explicit.get("repetition_penalty", 1.0) != 1.0:
-        raise UnsupportedFeatureError("Only repetition_penalty=1 is supported")
     if supported is not None and set(explicit) - set(supported):
-        raise UnsupportedFeatureError("Runtime cannot override: " + ", ".join(sorted(set(explicit) - set(supported))))
+        raise UnsupportedFeatureError(
+            "Runtime cannot override: " + ", ".join(sorted(set(explicit) - set(supported)))
+        )
     return {"do_sample": False, "repetition_penalty": 1.0, **explicit}
 
 
-
 def _remember_cache_cleanup_error(request, original, cleanup_error):
-    first_error = request.setdefault('_cache_cleanup_error', cleanup_error)
+    first_error = request.setdefault("_cache_cleanup_error", cleanup_error)
     if original is not None and original is not first_error:
         try:
             original.cache_cleanup_error = first_error
         except BaseException:
-            # Some exception types forbid setting attributes.
             pass
 
 
 class GenerationStream:
     """An owned request. Use with, especially when leaving iteration early."""
+
     def __init__(self, model, request):
         self._model, self._request = model, request
         self._iterator = None
@@ -160,7 +222,7 @@ class GenerationStream:
 
     def __exit__(self, exc_type, error, traceback):
         request = self._request
-        cached = request and request.get('_cache') is not None
+        cached = request and request.get("_cache") is not None
         try:
             self.close()
         except BaseException as cleanup_error:
@@ -173,7 +235,7 @@ class GenerationStream:
 
     def __next__(self):
         model = self._model
-        if model is not None and hasattr(model, '_check_pid'):
+        if model is not None and hasattr(model, "_check_pid"):
             model._check_pid()
         if not self._iterating.acquire(blocking=False):
             raise BusyError("Stream iteration is already active")
@@ -198,7 +260,13 @@ class GenerationStream:
     def _record(self, update):
         self._text = update.text
         if update.is_final:
-            self._result = GenerationResult(text=update.text, audio=None, finish_reason=update.finish_reason)
+            stats = update.statistics if update.statistics is not None else MappingProxyType({})
+            self._result = GenerationResult(
+                text=update.text,
+                audio=None,
+                finish_reason=update.finish_reason,
+                statistics=stats,
+            )
 
     @property
     def result(self):
@@ -210,14 +278,14 @@ class GenerationStream:
 
     def close(self):
         model = self._model
-        if model is not None and hasattr(model, '_check_pid'):
+        if model is not None and hasattr(model, "_check_pid"):
             model._check_pid()
         self._cancel.set()
         with self._iterating:
             if self._closed:
                 return
             started = self._iterator is not None
-            cached = self._request.get('_cache') is not None
+            cached = self._request.get("_cache") is not None
             if started:
                 try:
                     if self._result is None and self._error is None:
@@ -242,10 +310,14 @@ class GenerationStream:
                             _remember_cache_cleanup_error(self._request, self._error, exc)
                         self._cleanup_failed = True
                         raise
-                if self._model._active is self:
+                if getattr(self._model, "_active", None) is self:
                     self._model._active = None
+                if hasattr(self._model, "_active_streams"):
+                    self._model._active_streams.discard(self)
             if started and self._result is None and self._error is None:
-                self._result = GenerationResult(text=self._text, audio=None, finish_reason="cancelled")
+                self._result = GenerationResult(
+                    text=self._text, audio=None, finish_reason="cancelled"
+                )
             self._closed = True
             self._iterator = None
             self._request = None
@@ -259,6 +331,7 @@ class GenerationModelMixin:
 
     def _initialize_generation(self, capabilities, defaults):
         self._active = None
+        self._active_streams = set()
         self._request_lock = threading.Lock()
         self._failed = False
         self._capabilities = capabilities
@@ -280,27 +353,73 @@ class GenerationModelMixin:
         if self._active is not None:
             raise BusyError("Close the active request before starting another")
 
-    def generate_stream(self, prompt=None, *, messages=None, max_new_tokens=None,
-                        do_sample=None, temperature=None, top_p=None, top_k=None,
-                        repetition_penalty=None):
-        parameters = dict(max_new_tokens=max_new_tokens, do_sample=do_sample,
-                          temperature=temperature, top_p=top_p, top_k=top_k,
-                          repetition_penalty=repetition_penalty)
-        if hasattr(self, '_check_pid'):self._check_pid()
+    def generate_stream(
+        self,
+        prompt=None,
+        *,
+        messages=None,
+        max_new_tokens=None,
+        do_sample=None,
+        temperature=None,
+        top_p=None,
+        top_k=None,
+        repetition_penalty=None,
+        presence_penalty=None,
+        frequency_penalty=None,
+        seed=None,
+    ):
+        parameters = dict(
+            max_new_tokens=max_new_tokens,
+            do_sample=do_sample,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=top_k,
+            repetition_penalty=repetition_penalty,
+            presence_penalty=presence_penalty,
+            frequency_penalty=frequency_penalty,
+            seed=seed,
+        )
+        if hasattr(self, "_check_pid"):
+            self._check_pid()
         with self._request_lock:
             self._check_idle()
-            request = prepare_request(prompt, messages, parameters, self.capabilities.generation_parameters)
+            request = prepare_request(
+                prompt, messages, parameters, self.capabilities.generation_parameters
+            )
             self._validate_request(request)
             stream = GenerationStream(self, request)
             self._active = stream
+            self._active_streams.add(stream)
             return stream
 
-    def generate(self, prompt=None, *, messages=None, max_new_tokens=None,
-                 do_sample=None, temperature=None, top_p=None, top_k=None,
-                 repetition_penalty=None):
-        with self.generate_stream(prompt, messages=messages, max_new_tokens=max_new_tokens,
-                                 do_sample=do_sample, temperature=temperature, top_p=top_p,
-                                 top_k=top_k, repetition_penalty=repetition_penalty) as stream:
+    def generate(
+        self,
+        prompt=None,
+        *,
+        messages=None,
+        max_new_tokens=None,
+        do_sample=None,
+        temperature=None,
+        top_p=None,
+        top_k=None,
+        repetition_penalty=None,
+        presence_penalty=None,
+        frequency_penalty=None,
+        seed=None,
+    ):
+        with self.generate_stream(
+            prompt,
+            messages=messages,
+            max_new_tokens=max_new_tokens,
+            do_sample=do_sample,
+            temperature=temperature,
+            top_p=top_p,
+            top_k=top_k,
+            repetition_penalty=repetition_penalty,
+            presence_penalty=presence_penalty,
+            frequency_penalty=frequency_penalty,
+            seed=seed,
+        ) as stream:
             for _ in stream:
                 pass
             return stream.result

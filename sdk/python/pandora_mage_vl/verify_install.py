@@ -31,8 +31,11 @@ def verify(directory):
     version = config.get("format_version")
     if type(version) is not int or version not in (1, 2) or config.get("model") != "Mage-VL":
         raise ValueError("Unsupported Mage-VL package")
-    if config.get("profile") != {"context_tokens": 4096, "prefill_alignment_tokens": 128,
-                                 "visual_tokens_per_canvas": 144, "embedding_elements": 2560}:
+    prof = config.get("profile")
+    if not isinstance(prof, dict) or prof.get("context_tokens") not in (4096, 8192) or \
+            prof.get("prefill_alignment_tokens") != 128 or \
+            prof.get("visual_tokens_per_canvas") not in (144, 180, 192, 196) or \
+            prof.get("embedding_elements") != 2560:
         raise ValueError("Unsupported model profile")
     expected = {}
     for line in resource("SHA256SUMS").read_text().splitlines():
@@ -45,6 +48,8 @@ def verify(directory):
         expected[name] = digest
     common = config["resources"]
     required = {"models.json", common["tokenizer"], common["token_vectors"]["path"]}
+    if "prefix" in common:
+        required.add(common["prefix"]["path"])
     if any(Path(name).suffix in (".pdm", ".aidem") for name in required):
         raise ValueError("Invalid ordinary resource role")
     targets = []
