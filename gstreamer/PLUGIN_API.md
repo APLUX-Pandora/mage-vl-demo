@@ -18,6 +18,7 @@
 | `max-concurrency` | uint | `2` | `1–8` | Launch | G8.8 concurrent KV slots shared across streams |
 | `performance-mode` | string | `"burst"` | `burst` / `sustained_high_performance` / `high_performance` / `balanced` | Launch | QNN NPU performance profile |
 | `priority` | string | `"normal"` | `low` / `normal` / `normal_high` / `high` | Launch | QNN NPU priority |
+| `device-id` | uint | `0` | `0+` | Launch | Target NPU device ID (`0` by default; `0` or `1` on dual-NPU QCS9075/IQ9) |
 | `async-init` | boolean | `true` | `true`/`false` | Launch | Enable Genie async context initialization |
 | `trigger-mode` | string | `"external"` | `external` / `periodic` / `both` | Live | Trigger source policy (`IDLE` runs 0% NPU) |
 | `trigger-socket` | string | `""` | Unix socket path | Launch | Unix Domain Socket path for cross-process YOLO/app triggers |

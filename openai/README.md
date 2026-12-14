@@ -23,6 +23,15 @@ python -m pip install -r openai/requirements.txt
 python openai/examples/python/01_text_chat.py
 ```
 
+## Sampling Defaults & Recommended Parameters
+
+- **HTTP API unified default**: When sampling fields (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `presence_penalty`, `frequency_penalty`, `seed`) are omitted, the server delegates to the SDK's unified greedy default (`do_sample=False`, neutral `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=42`). Omitting `max_tokens` generates until EOS or remaining context capacity.
+- **Mage-VL official recommendation & Web UI default (`models.json` `recommended_generation`)**: Per upstream [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, and reference `inference.py`), Mage-VL recommends deterministic greedy decoding (`do_sample=False` / `temperature=0.0`, with no extra sampling or penalty overrides) for both multimodal (image/video) and text-only inputs (no separate multimodal vs text-only presets). The Web UI (`openai/serve.py`) and all `openai/examples/` explicitly pass `temperature=0.0` / `temperature=0` to match the upstream recommendation; pass a positive `temperature` (optionally with `top_p`, `top_k`, or penalties) to enable stochastic sampling.
+
+| Mode (`models.json`) | Python SDK | OpenAI HTTP / Web UI | Source |
+| --- | --- | --- | --- |
+| `default` (multimodal image/video & text-only) | `do_sample=False` | `temperature=0.0` | [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, `inference.py`) |
+
 ## Video Inputs & `video_options`
 
 Mage-VL uses Codec Bitcost preprocessing (`mode: "codec"`). Supported `video_options` keys (passed via `extra_body={"video_options": ...}` in OpenAI Python SDK or `video_options` in REST JSON):

@@ -79,7 +79,7 @@ Three complementary Web Demos are included (see [demo/README.md](demo/README.md)
    ```bash
    bash demo/gstreamer/run.sh --model models --port 8081 --rtsp-port 8554
    ```
-3. **GStreamer Live HUD Dashboard Web Demo** (independent 1–4 stream dashboard with real-time per-stream FPS / tok/s / TTFT, dynamic CPU bars, and memory sparklines hardware-composited directly into `1920×1080 @ 25 fps` RTSP):
+3. **GStreamer Live HUD Dashboard Web Demo** (independent 1–8 stream dashboard with real-time per-stream FPS / tok/s / TTFT, dynamic CPU bars, and memory sparklines hardware-composited directly into `1920×1080 @ 25 fps` RTSP):
    ```bash
    bash demo/gstreamer-hud/run.sh --model models --port 8082 --rtsp-port 8554
    ```
@@ -112,7 +112,12 @@ with LanguageModel.from_pretrained("models") as model:
     print(result.text)
 ```
 
-The published model package defaults to 256 output tokens, greedy decoding and a repetition penalty of 1.0. This Demo example explicitly uses a 64-token budget. The Web Demo uses 48 tokens and 35 words per 15-second window, or 64 tokens and 60 words per 30-second window.
+- **SDK / HTTP API unified default**: Omitting sampling parameters (or passing `None`) always uses deterministic greedy decoding (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=42` when sampling is enabled) with no artificial output-length cap, and never inherits settings from previous requests or the model package.
+- **Model recommended sampling (`models.json` `recommended_generation`)**: Per upstream [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, and reference `inference.py`), Mage-VL officially recommends deterministic greedy decoding for both multimodal (image/video) and text-only inputs (no separate multimodal vs text-only presets). All Demo examples, the OpenAI Web UI (`openai/serve.py`), and GStreamer plugins/demos explicitly match this preset; pass `do_sample=True` with `temperature`, `top_p`, `top_k`, or penalty parameters to enable stochastic sampling.
+
+| Mode (`models.json`) | Python SDK | OpenAI HTTP / Web UI | Source |
+| --- | --- | --- | --- |
+| `default` (multimodal image/video & text-only) | `do_sample=False` | `temperature=0.0` | [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, `inference.py`) |
 
 More in the [Python API](sdk/PYTHON_API.md) and [examples](examples/README.md).
 
@@ -138,6 +143,7 @@ resp = client.chat.completions.create(
     model="mage-vl",
     messages=[{"role": "user", "content": "Briefly describe what Mage-VL can do on device."}],
     max_tokens=64,
+    temperature=0,
 )
 print(resp.choices[0].message.content)
 ```

@@ -36,6 +36,8 @@ MODEL=models bash gstreamer/examples/01_quick_start.sh
 
 ## Examples
 
+The Python GStreamer examples (`02`–`06`) require the system `python3-gi` (`PyGObject`) package. Run them with `/usr/bin/python3` after `source gstreamer/setup_env.sh` (works whether or not `.venv` is activated).
+
 | Example | Description |
 | --- | --- |
 | [`examples/01_quick_start.sh`](examples/01_quick_start.sh) | Single-stream periodic trigger with live `pandoraoverlay` subtitle rendering (`OUTPUT=fakesink` or `OUTPUT=file`) |
@@ -43,17 +45,32 @@ MODEL=models bash gstreamer/examples/01_quick_start.sh
 | [`examples/03_dynamic_prompt_trigger.py`](examples/03_dynamic_prompt_trigger.py) | Live prompt switching (`set-stream-prompt` + per-trigger JSON override) without pipeline restart |
 | [`examples/04_read_results.py`](examples/04_read_results.py) | Reading `pandora-vlm-delta` streaming tokens and `pandora-vlm-result` JSON stats from `GstBus` |
 | [`examples/05_yolo_trigger_vlm/`](examples/05_yolo_trigger_vlm/README.md) | Single-process `YOLO -> VLM` orchestration over the process-level QNN Broker (`h264parse -> tee` to `pandorayolov5` + `pandoramagevl`, with debounced person-entry/exit trigger and `IDLE` 0% NPU sleep) |
-| [`examples/06_multi_stream_hud_rtsp.py`](examples/06_multi_stream_hud_rtsp.py) | Standalone 1–4 stream (default 4, default `en`, switchable `zh`) hardware-composited `1920×1080 @ 25 fps` NVR dashboard over RTSP (`rtsp://<board-ip>:8554/overview`) with live subtitles, per-stream tok/s & TTFT, dynamic N-core CPU bars, memory sparklines, and optional lossless `--record out.mp4` |
+| [`examples/06_multi_stream_hud_rtsp.py`](examples/06_multi_stream_hud_rtsp.py) | Standalone 1–8 stream (default 4, default `en`, switchable `zh`) hardware-composited `1920×1080 @ 25 fps` NVR dashboard over RTSP (`rtsp://<board-ip>:8554/overview`) with live subtitles, per-stream tok/s & TTFT, dynamic N-core CPU bars, memory sparklines, and optional lossless `--record out.mp4` |
+
+### Running Examples 02–04 (Python GStreamer)
+
+```bash
+source gstreamer/setup_env.sh
+
+# 02: 2-way concurrent streams (English + Chinese)
+/usr/bin/python3 gstreamer/examples/02_multi_stream_concurrent.py --model models --video0 samples/videos/home_security_nvr.mp4 --video1 samples/videos/retail_store_nvr.mp4
+
+# 03: live prompt switching & manual/socket trigger
+/usr/bin/python3 gstreamer/examples/03_dynamic_prompt_trigger.py --model models --video samples/videos/home_security_nvr.mp4
+
+# 04: read streaming pandora-vlm-delta and pandora-vlm-result messages
+/usr/bin/python3 gstreamer/examples/04_read_results.py --model models --video samples/videos/home_security_nvr.mp4
+```
 
 ### Running Example 06 (Multi-Stream Live HUD RTSP)
 
 ```bash
 source gstreamer/setup_env.sh
 # Default: 4 bundled NVR clips, English HUD, TDMA staggered Sync Delay, 1920x1080@25fps RTSP
-python3 gstreamer/examples/06_multi_stream_hud_rtsp.py
+/usr/bin/python3 gstreamer/examples/06_multi_stream_hud_rtsp.py
 
 # Or 2 streams with Chinese HUD + direct lossless MP4 recording:
-python3 gstreamer/examples/06_multi_stream_hud_rtsp.py --streams 2 --lang zh --record demo_hud.mp4
+/usr/bin/python3 gstreamer/examples/06_multi_stream_hud_rtsp.py --streams 2 --lang zh --record demo_hud.mp4
 
 # Open on your PC:
 #   vlc rtsp://<board-ip>:8554/overview

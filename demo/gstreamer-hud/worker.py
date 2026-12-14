@@ -224,13 +224,14 @@ class RtspBroadcaster:
 
 class DualBranchH264Feeder:
     def __init__(self, filepath: str, analyze_src, display_src, delay_s: float = 0.0,
-                 phase_delay_s: float = 0.0, on_warmup_state=None):
+                 phase_delay_s: float = 0.0, on_warmup_state=None, start_frac: float = 0.0):
         self.filepath = filepath
         self.analyze_src = analyze_src
         self.display_src = display_src
         self.delay_s = max(0.0, float(delay_s))
         self.phase_delay_s = max(0.0, float(phase_delay_s))
         self.on_warmup_state = on_warmup_state
+        self.start_frac = float(start_frac)
         self._stop = threading.Event()
         self._thread = None
         self._packets = []
@@ -292,6 +293,11 @@ class DualBranchH264Feeder:
         self._packets = self._demux_all()
         if not self._packets:
             raise RuntimeError(f"No H.264 packets demuxed from {self.filepath}")
+        if self.start_frac > 0.0:
+            target_i = int(len(self._packets) * self.start_frac)
+            idr_i = next((k for k in range(target_i, len(self._packets)) if not self._packets[k][1]), 0)
+            if idr_i > 0:
+                self._packets = self._packets[idr_i:] + self._packets[:idr_i]
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
@@ -375,7 +381,20 @@ def tile_geometry(num_streams: int):
         return [(16, 14, 1620, 912)]
     if num_streams == 2:
         return [(16, 242, 810, 456), (826, 242, 810, 456)]
-    coords = [(16, 14, 810, 456), (826, 14, 810, 456), (16, 470, 810, 456), (826, 470, 810, 456)]
+    if num_streams <= 4:
+        coords = [(16, 14, 810, 456), (826, 14, 810, 456), (16, 470, 810, 456), (826, 470, 810, 456)]
+        return coords[:num_streams]
+    if num_streams <= 6:
+        coords = [
+            (16, 166, 540, 304), (556, 166, 540, 304), (1096, 166, 540, 304),
+            (16, 470, 540, 304), (556, 470, 540, 304), (1096, 470, 540, 304),
+        ]
+        return coords[:num_streams]
+    coords = [
+        (16, 14, 540, 304), (556, 14, 540, 304), (1096, 14, 540, 304),
+        (16, 318, 540, 304), (556, 318, 540, 304), (1096, 318, 540, 304),
+        (286, 622, 540, 304), (826, 622, 540, 304),
+    ]
     return coords[:num_streams]
 
 
@@ -448,6 +467,8 @@ def build_and_run(cfg: dict) -> int:
         emit_event({"type": "error", "message": f"GStreamer element '{ELEMENT_NAME}' not found"})
         return 1
     vlm.set_property("model", cfg["model"])
+    if cfg.get("device_id", 0):
+        vlm.set_property("device-id", int(cfg["device_id"]))
     vlm.set_property("trigger-mode", "external")
     vlm.set_property("window-seconds", window_s)
     vlm.set_property("pre-roll-seconds", min(60.0, max(window_s * 1.6, 8.0)))
@@ -487,7 +508,7 @@ def build_and_run(cfg: dict) -> int:
     display_t = [0.0] * num_streams
     warmup_state = [(delay_s > 0.0 or phase_slots[i] > 0.0, delay_s + phase_slots[i], phase_slots[i]) for i in range(num_streams)]
     warmup_end_pts = [None] * num_streams
-    next_trigger_t = [0.2] * num_streams
+    next_trigger_t = [0.5] * num_streams
     pending_windows = [collections.deque() for _ in range(num_streams)]
     completed_segments = [collections.deque(maxlen=64) for _ in range(num_streams)]
     active_seg = [None] * num_streams
@@ -580,7 +601,7 @@ def build_and_run(cfg: dict) -> int:
         vsrc = vlm.get_static_pad(f"src_{i}")
         ov = Gst.ElementFactory.make("pandoraoverlay", f"ov{i}")
         ov.set_property("draw-text", True)
-        ov.set_property("font-size", 26)
+        ov.set_property("font-size", 34 if num_streams > 4 else 26)
         ov.set_property("max-text-lines", 3)
         pipe.add(ov)
         overlays.append(ov)
@@ -590,7 +611,7 @@ def build_and_run(cfg: dict) -> int:
         hud_fps.set_property("halignment", "right")
         hud_fps.set_property("valignment", "top")
         hud_fps.set_property("shaded-background", True)
-        hud_fps.set_property("font-desc", "Sans, Bold 22")
+        hud_fps.set_property("font-desc", "Sans, Bold 28" if num_streams > 4 else "Sans, Bold 22")
         hud_fps.set_property("xpad", 14)
         hud_fps.set_property("ypad", 10)
         pipe.add(hud_fps)
@@ -733,6 +754,7 @@ def build_and_run(cfg: dict) -> int:
                 src_path, asrc_ana, asrc_disp,
                 delay_s=delay_s, phase_delay_s=phase_slots[i],
                 on_warmup_state=make_warm_cb(i),
+                start_frac=0.45 if i >= 4 else 0.0,
             ))
 
     # Wire live HUD NV12 pads (sink_N: sidebar, sink_N+1: bottom bar)

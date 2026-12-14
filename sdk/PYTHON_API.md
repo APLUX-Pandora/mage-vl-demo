@@ -97,7 +97,13 @@ The loading rows apply to the constructor and `from_pretrained`; generation rows
 | `video_group_size` | positive uint32 `int` or `None` | Optional; omitted/None = **`20`**. | Divisible by `video_images_per_group`. New video requests only. |
 | `video_images_per_group` | positive uint32 `int` or `None` | Optional; omitted/None = **`4`**. | Canvases per group. New video requests only. |
 
-**SDK defaults vs Demo preset**: SDK defaults are deterministic greedy decoding (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=None -> 42`). Each request is independent and never inherits previous requests' sampling parameters. The Demo examples explicitly pass `max_new_tokens=64, do_sample=False, repetition_penalty=1.0`.
+**SDK defaults vs upstream recommended sampling**:
+- **SDK / API unified defaults**: Omitting sampling parameters or passing `None` always resolves to deterministic greedy decoding (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=None -> 42`). Each request is independent and never inherits previous requests' sampling parameters or model-package overrides.
+- **Upstream recommended sampling (`models.json` `recommended_generation`)**: Per [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, and reference `inference.py`), Mage-VL officially recommends deterministic greedy decoding (`do_sample=False`, with no extra `temperature`, `top_p`, `top_k`, or penalty overrides) for both multimodal (image/video) and text-only inputs (no separate multimodal vs text-only presets). The Demo examples explicitly pass `do_sample=False` (and `max_new_tokens=64, repetition_penalty=1.0` in Quick start).
+
+| Mode (`models.json`) | Python SDK | OpenAI HTTP / Web UI | Source |
+| --- | --- | --- | --- |
+| `default` (multimodal image/video & text-only) | `do_sample=False` | `temperature=0.0` | [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, `inference.py`) |
 
 <a id="4-results-and-cleanup"></a>
 

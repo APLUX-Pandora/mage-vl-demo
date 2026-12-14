@@ -1,6 +1,6 @@
 ./sdk/wheels/pandora_runtime-1.2.0-py3-none-linux_aarch64.whl
 ./sdk
-./sdk/wheels/pandora_openai-0.9.0-py3-none-any.whl
+./sdk/wheels/pandora_openai-0.10.0-py3-none-any.whl
 av==16.1.0
 Pillow==12.3.0
 numpy>=1.24,<3
