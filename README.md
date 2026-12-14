@@ -112,12 +112,7 @@ with LanguageModel.from_pretrained("models") as model:
     print(result.text)
 ```
 
-- **SDK / HTTP API unified default**: Omitting sampling parameters (or passing `None`) always uses deterministic greedy decoding (`do_sample=False`, `temperature=1.0`, `top_p=1.0`, `top_k=0`, `repetition_penalty=1.0`, `presence_penalty=0.0`, `frequency_penalty=0.0`, `seed=42` when sampling is enabled) with no artificial output-length cap, and never inherits settings from previous requests or the model package.
-- **Model recommended sampling (`models.json` `recommended_generation`)**: Per upstream [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, and reference `inference.py`), Mage-VL officially recommends deterministic greedy decoding for both multimodal (image/video) and text-only inputs (no separate multimodal vs text-only presets). All Demo examples, the OpenAI Web UI (`openai/serve.py`), and GStreamer plugins/demos explicitly match this preset; pass `do_sample=True` with `temperature`, `top_p`, `top_k`, or penalty parameters to enable stochastic sampling.
-
-| Mode (`models.json`) | Python SDK | OpenAI HTTP / Web UI | Source |
-| --- | --- | --- | --- |
-| `default` (multimodal image/video & text-only) | `do_sample=False` | `temperature=0.0` | [microsoft/Mage-VL](https://huggingface.co/microsoft/Mage-VL) (`README.md`, `generation_config.json`, `inference.py`) |
+Omitting sampling parameters defaults to greedy decoding, which is also the official recommended profile for Mage-VL (from `models.json`: `do_sample=False` / OpenAI `temperature=0.0`).
 
 More in the [Python API](sdk/PYTHON_API.md) and [examples](examples/README.md).
 
