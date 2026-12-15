@@ -13,7 +13,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Mage-VL streaming text chat")
     parser.add_argument("--model-dir", default=MODEL_DIR, help="Path to Mage-VL model directory")
     parser.add_argument("--prompt", default=PROMPT, help="User prompt")
-    parser.add_argument("--async-init", action="store_true", help="Enable async model initialization")
+    parser.add_argument("--async-init", dest="async_init", action="store_true", default=True, help="Enable async model initialization (default)")
+    parser.add_argument("--no-async-init", dest="async_init", action="store_false", help="Disable async model initialization")
     args = parser.parse_args()
 
     with LanguageModel.from_pretrained(args.model_dir, async_init=args.async_init) as model:

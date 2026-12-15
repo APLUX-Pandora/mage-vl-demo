@@ -38,8 +38,8 @@ The context manager closes the model and its automatically created default Runti
 
 | Entry / complete public signature | Purpose | Return | Example |
 | --- | --- | --- | --- |
-| `LanguageModel(model_dir, *, runtime=None, max_concurrency=1, async_init=False)` | Construct a local model; equivalent to the preferred factory below. | `LanguageModel` | Quick start above uses the factory. |
-| `LanguageModel.from_pretrained(model_dir, *, runtime=None, max_concurrency=1, async_init=False)` | Load a local package with one complete matching target. | `LanguageModel` | [Image](../examples/python/02_image_chat.py), [Async init](../examples/python/01_text_chat.py) |
+| `LanguageModel(model_dir, *, runtime=None, max_concurrency=1, async_init=True)` | Construct a local model; equivalent to the preferred factory below. | `LanguageModel` | Quick start above uses the factory. |
+| `LanguageModel.from_pretrained(model_dir, *, runtime=None, max_concurrency=1, async_init=True)` | Load a local package with one complete matching target. | `LanguageModel` | [Image](../examples/python/02_image_chat.py), [Async init](../examples/python/01_text_chat.py) |
 | `model.generate(messages, *, max_new_tokens=None, do_sample=None, temperature=None, top_p=None, top_k=None, repetition_penalty=None, presence_penalty=None, frequency_penalty=None, seed=None, return_audio=False, past_key_values=None, video_target_canvas=None, video_group_size=None, video_images_per_group=None)` | Run a synchronous independent request or one explicit cache turn. | `GenerationResult` | [Text](../examples/python/01_text_chat.py), [image](../examples/python/02_image_chat.py), [video](../examples/python/04_video_chat.py) |
 | `model.generate_stream(messages, *, max_new_tokens=None, do_sample=None, temperature=None, top_p=None, top_k=None, repetition_penalty=None, presence_penalty=None, frequency_penalty=None, seed=None, return_audio=False, past_key_values=None, video_target_canvas=None, video_group_size=None, video_images_per_group=None)` | Reserve one request and return its context-managed Unicode update iterator. Work advances during iteration. | `GenerationStream`, yielding `GenerationUpdate` | [Streaming example](#lifecycle) |
 | `model.close()` | Checked synchronous release after streams and caches; repeated successful close is harmless. | `None` | Quick-start `with` calls it automatically. |
@@ -56,7 +56,7 @@ Properties have no call arguments: `model.capabilities` returns a read-only capa
 print(model.capabilities["inputs"])                 # ('text', 'image', 'video')
 print(model.capabilities["outputs"])                # ('text',)
 print(model.capabilities["max_concurrency"])        # 1 (or configured K)
-print(model.capabilities["async_init"])             # False (or True when enabled)
+print(model.capabilities["async_init"])             # True by default (False when async_init=False)
 print(model.capabilities["cache_reset"])            # True
 print(model.capabilities["generation_parameters"])
 print(dict(model.generation_config))
@@ -77,7 +77,7 @@ The loading rows apply to the constructor and `from_pretrained`; generation rows
 | `model_dir` | `str`, `os.PathLike` or `None` | Positional argument required. Explicit `None` resolves `MAGE_VL_MODELS`, then `./models`, then one unique immediate child package. | Local package root containing `models.json`, common resources and one complete target for the detected SoC. [Path rules](../docs/MODEL_SETUP.md). |
 | `runtime` | This SDK's `Runtime` or `None` | Optional keyword-only; omitted/None creates a model-owned default Runtime. | CPU `default`, burst, normal priority, device 0. [Runtime values](RUNTIME_API.md). |
 | `max_concurrency` | positive `int` excluding `bool` | Optional keyword-only; default **`1`**. | Integer in `[1, 64]`; `<= 0`, `bool`, or non-int raises `InputError`. `1` runs the single-lane path; `>= 2` enables G8.6 `SlotScheduler` with `hot_slots=1` (1 DSP PD hot slot + CPU DDR cold slots via `saveHotSlot`/`loadHotSlot`, avoiding `QnnMem_register 8003` on 32-bit DSP PD platforms such as QCS8550/QCS8625/QCS8275; IQ10-class >4 GB DSP VA platforms may use `hot_slots=max_concurrency`). Exposed in `model.capabilities["max_concurrency"]`. |
-| `async_init` | `bool` | Optional keyword-only; default **`False`**. | Must be `bool`; non-bool (e.g. `1`, `"true"`, `None`) raises `InputError`. Encrypted model packages remain `"allow-async-init": false`. When `True`, the SDK overrides `allow-async-init: true` and `groupContext.share_resources: false` strictly in memory (zero disk writes) to accelerate multi-shard QNN HTP initialization. Exposed in `model.capabilities["async_init"]`. |
+| `async_init` | `bool` | Optional keyword-only; default **`True`**. | Must be `bool`; non-bool (e.g. `1`, `"true"`, `None`) raises `InputError`. Encrypted model packages remain `"allow-async-init": false`. When `True`, the SDK overrides `allow-async-init: true` and `groupContext.share_resources: false` strictly in memory (zero disk writes) to accelerate multi-shard QNN HTP initialization. Exposed in `model.capabilities["async_init"]`. |
 | `messages` | Nonempty `list` or `tuple` of message mappings | Required; None/empty is invalid. | Each message has exactly `role` and `content`. Optional initial `system`, alternating `user`/`assistant`, final `user`. Only explicit messages are supplied; no implicit history. |
 | `role` | `str` | Required in every message. No None. | `system`, `user`, `assistant`. Missing initial `system` uses `You are a helpful assistant.` |
 | `content` | `str` or nonempty ordered `list`/`tuple` of item mappings | Required per message; None invalid. | Text must be nonempty after stripping except visual-only final user input. No NUL, invalid UTF-8 or model control markers. |
@@ -187,9 +187,9 @@ if info["remaining_tokens"] < 512:
     # Pass [{"role": "system", ...}, *kept_messages, new_user_msg] on the next generate(..., past_key_values=cache)
 ```
 
-### Optional async initialization (`async_init=True`)
+### Async initialization (`async_init=True` by default)
 
-Pass `async_init=True` to `LanguageModel.from_pretrained("models", async_init=True)` to accelerate multi-shard QNN HTP context loading in memory without modifying encrypted model files. See [examples/python/01_text_chat.py](../examples/python/01_text_chat.py).
+`LanguageModel.from_pretrained("models")` enables `async_init=True` by default to accelerate multi-shard QNN HTP context loading in memory without modifying encrypted model files. Pass `async_init=False` to disable it. See [examples/python/01_text_chat.py](../examples/python/01_text_chat.py).
 
 [Shared Runtime API](RUNTIME_API.md) covers hardware settings and explicit close order. [Packet API](ADVANCED_VIDEO_API.md) documents `VideoPacketModel`; [C ABI](../docs/C_ABI.md) documents native integration.
 

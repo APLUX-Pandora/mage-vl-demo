@@ -10,7 +10,7 @@ from ._cache import DynamicCache
 class Capabilities(dict):
     """Read-only capabilities mapping supporting both dict['key'] and attribute .key access."""
 
-    def __init__(self, *, max_concurrency=1, async_init=False, context_capacity=4096,
+    def __init__(self, *, max_concurrency=1, async_init=True, context_capacity=4096,
                  video_preprocessing=None, video_decode_workers=2):
         vp = video_preprocessing or {
             'mode': 'codec',
@@ -196,7 +196,7 @@ def _adapt_messages(messages):
 class LanguageModel:
     """No implicit conversation history. A caller supplies messages for each request."""
 
-    def __init__(self, model_dir, *, runtime=None, max_concurrency=1, async_init=False,
+    def __init__(self, model_dir, *, runtime=None, max_concurrency=1, async_init=True,
                  video_decode_workers=None):
         if type(async_init) is not bool:
             raise InputError('async_init must be a bool', operation='from_pretrained')
@@ -223,7 +223,7 @@ class LanguageModel:
         )
 
     @classmethod
-    def from_pretrained(cls, model_dir, *, runtime=None, max_concurrency=1, async_init=False,
+    def from_pretrained(cls, model_dir, *, runtime=None, max_concurrency=1, async_init=True,
                         video_decode_workers=None):
         return cls(
             model_dir,

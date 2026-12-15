@@ -7,7 +7,7 @@ Serves `pandora_mage_vl.LanguageModel` over the shared `pandora-openai` server (
 From the Demo root in the activated environment:
 
 ```bash
-sh openai/start.sh --model-dir models --port 7861 --max-concurrency 4 --async-init
+sh openai/start.sh --model-dir models --port 7861 --max-concurrency 4   # async_init is enabled by default; pass --no-async-init to disable
 ```
 
 In a second terminal:

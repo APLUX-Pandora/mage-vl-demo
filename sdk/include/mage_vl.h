@@ -83,8 +83,8 @@ struct pandora_runtime;
  * Deprecated prepare_process returns UNSUPPORTED without changing host policy.
  *
  * mage_vl_create_with_config accepts optional JSON configuration:
- *   {"async_init": false, "max_concurrency": 1}
- * Passing NULL or "{}" uses defaults (async_init=false, max_concurrency=1).
+ *   {"async_init": true, "max_concurrency": 1}
+ * Passing NULL or "{}" uses defaults (async_init=true, max_concurrency=1).
  * Non-boolean async_init or invalid max_concurrency (<1 or non-integer) returns
  * MAGE_VL_ERR_ARGUMENT.
  */

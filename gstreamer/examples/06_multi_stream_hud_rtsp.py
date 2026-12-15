@@ -1031,6 +1031,12 @@ def make_encoder_chain(pipe, name: str, bitrate: int, broadcaster: RtspBroadcast
             enc.set_property("b-frames", 0)
         except Exception:
             pass
+    elif Gst.ElementFactory.find("v4l2h264enc") is not None:
+        enc = Gst.ElementFactory.make("v4l2h264enc", f"enc_{name}")
+        try:
+            enc.set_property("extra-controls", Gst.Structure.new_from_string(f"controls,video_bitrate={bitrate}"))
+        except Exception:
+            pass
     else:
         enc = Gst.ElementFactory.make("x264enc", f"enc_{name}")
         enc.set_property("tune", "zerolatency")
@@ -1385,7 +1391,7 @@ def main():
         ov.get_static_pad("sink").add_probe(Gst.PadProbeType.BUFFER, make_disp_probe(i))
         vsink.add_probe(Gst.PadProbeType.BUFFER, make_ana_probe(i))
 
-        dec_factory = "qtic2vdec" if Gst.ElementFactory.find("qtic2vdec") else "avdec_h264"
+        dec_factory = "qtic2vdec" if Gst.ElementFactory.find("qtic2vdec") else ("v4l2h264dec" if Gst.ElementFactory.find("v4l2h264dec") else "avdec_h264")
         if src_path.startswith("rtsp://"):
             rsrc = Gst.ElementFactory.make("rtspsrc", f"rsrc{i}")
             rsrc.set_property("location", src_path)

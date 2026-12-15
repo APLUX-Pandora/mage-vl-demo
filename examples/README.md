@@ -4,7 +4,7 @@
 
 | Example | What it shows |
 | --- | --- |
-| [python/01_text_chat.py](python/01_text_chat.py) | Streaming text chat (`--async-init` optional). |
+| [python/01_text_chat.py](python/01_text_chat.py) | Streaming text chat (`async_init=True` by default; pass `--no-async-init` to disable). |
 | [python/02_image_chat.py](python/02_image_chat.py) | Single-image understanding using `samples/images/sample_frame.png`. |
 | [python/04_video_chat.py](python/04_video_chat.py) | Video understanding with `inspect_video()`, `preprocess_video()`, `count_tokens()`, and `video_options` slicing/budgets. |
 | [python/05_multi_turn.py](python/05_multi_turn.py) | Multi-turn `DynamicCache` conversation with `cache.query()`, oldest-turn trimming, `cache.reset()`, and re-seeding. |
@@ -22,7 +22,7 @@ Complete [Install](../README.md#1-install) and [Get the model](../README.md#2-ge
 
 ### 01_text_chat.py
 
-Stream a text reply through `LanguageModel.generate_stream()`. Pass `--async-init` to enable asynchronous QNN HTP context initialization in memory.
+Stream a text reply through `LanguageModel.generate_stream()`. Asynchronous QNN HTP context initialization is enabled by default (`--async-init`); pass `--no-async-init` to disable it.
 
 ```bash
 python examples/python/01_text_chat.py
@@ -32,7 +32,7 @@ python examples/python/01_text_chat.py
 | --- | --- | --- |
 | `--model-dir` | `models` (or `MAGE_VL_MODELS`) | Path to the downloaded model directory |
 | `--prompt` | `"Briefly explain what video understanding means."` | Prompt text |
-| `--async-init` | `false` | Enable in-memory async model initialization |
+| `--async-init` / `--no-async-init` | `true` | Enable (default) or disable in-memory async model initialization |
 
 Output:
 

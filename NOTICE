@@ -27,6 +27,8 @@ Bundled sample media assets are original APLUX / Pandora sample assets authored 
 
 Upstream model revision 5c78cab61938e73859b63724d9bf5cb88c477eaa declares Apache-2.0 in its model card; model weights and LUT/tokenizer data assets remain separately supplied; all vendor components retain their own terms and are not covered by a blanket proprietary grant.
 
+Bundled FFmpeg 6.1.2 shared libraries (libavutil.so.58, libswscale.so.7, libavcodec.so.60, libavformat.so.60) under sdk/lib/ffmpeg/ are pure LGPL-2.1-or-later and loaded dynamically at runtime via dlopen(). They may be replaced in-place or via PANDORA_VIDEO_FFMPEG_DIR; see sdk/lib/ffmpeg/LGPL-2.1.txt and sdk/lib/ffmpeg/NOTICE.txt.
+
 OpenSSL is statically linked. Its applicable license and notices are in sdk/lib/LICENSES/OpenSSL.txt.
 
 The Demo installs huggingface_hub from the Python package index to provide the official Hugging Face CLI. The package is installed separately under its upstream Apache-2.0 terms.

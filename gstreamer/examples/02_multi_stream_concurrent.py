@@ -29,11 +29,17 @@ def _load_profile_codec(key: str, profile_path: Path) -> str:
     val = os.environ.get(key)
     if val:
         return val
+    candidates = []
     if profile_path.is_file():
         for line in profile_path.read_text(encoding="utf-8").splitlines():
             m = re.match(r'^\s*:\s*"\$\{' + re.escape(key) + r':=([^}]+)\}"', line)
-            if m:
-                return m.group(1)
+            if m and m.group(1) not in candidates:
+                candidates.append(m.group(1))
+    for cand in candidates:
+        if Gst.ElementFactory.find(cand) is not None:
+            return cand
+    if candidates:
+        return candidates[0]
     raise RuntimeError(f"Set {key} in environment or {profile_path}")
 
 

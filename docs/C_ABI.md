@@ -61,8 +61,8 @@ If creation fails with an empty owner slot, the slot stays empty. Copy the diagn
 
 | Function | Purpose | Returns |
 | --- | --- | --- |
-| `mage_vl_create_with_runtime` | Load a model into an empty owned output slot with an optional Runtime (defaults: `async_init=false`, `max_concurrency=1`). | `0` or a negative status. |
-| `mage_vl_create_with_config` | Load a model with optional JSON configuration `{"async_init": false, "max_concurrency": 1}` and optional Runtime. | `0` or a negative status. |
+| `mage_vl_create_with_runtime` | Load a model into an empty owned output slot with an optional Runtime (defaults: `async_init=true`, `max_concurrency=1`). | `0` or a negative status. |
+| `mage_vl_create_with_config` | Load a model with optional JSON configuration `{"async_init": true, "max_concurrency": 1}` and optional Runtime. | `0` or a negative status. |
 | `mage_vl_query_config` | Read loaded configuration JSON (`async_init`, `max_concurrency`, `context_capacity`, `context_usable_tokens`, `cache_reset`, `default_system_prompt`). | `0` or a negative status. |
 | `mage_vl_destroy_owned` | Release the model and clear the owner slot on success. Refuses with `BUSY` while any cache or concurrent request is active. | `0` or a negative status. |
 | `mage_vl_configure_request` | Configure one independent request (`max_concurrency == 1`). | `0` or a negative status. |
@@ -104,7 +104,7 @@ Pass `NULL` or `"{}"` for defaults. Unknown keys or wrong JSON types return `MAG
 
 | JSON key | Type | Default | Contract |
 | --- | --- | --- | --- |
-| `async_init` | boolean | `false` | Optional in-memory async initialization for multi-shard QNN HTP contexts. Encrypted model packages keep `"allow-async-init": false`; setting `true` overrides `allow-async-init: true` and `groupContext.share_resources: false` strictly in memory (zero disk writes). Non-boolean values (e.g. `1`, `"true"`, `null`) return `MAGE_VL_ERR_ARGUMENT`. |
+| `async_init` | boolean | `true` | Optional in-memory async initialization for multi-shard QNN HTP contexts. Encrypted model packages keep `"allow-async-init": false`; setting `true` overrides `allow-async-init: true` and `groupContext.share_resources: false` strictly in memory (zero disk writes). Non-boolean values (e.g. `1`, `"true"`, `null`) return `MAGE_VL_ERR_ARGUMENT`. |
 | `max_concurrency` | integer | `1` | Simultaneous session slots in `[1, 64]`. `1` runs the single-lane serialized path. Values `>= 2` open G8.6 `SlotScheduler` with `hot_slots=1` (1 DSP PD hot slot + CPU DDR cold slots via `saveHotSlot`/`loadHotSlot`, avoiding `QnnMem_register 8003` on 32-bit DSP PD SoCs such as QCS8550/QCS8625/QCS8275). Non-integer, boolean, or out-of-range values return `MAGE_VL_ERR_ARGUMENT`. |
 
 All following structures have a leading uint32 struct_size and trailing reserved fields as declared in the header. Zero them; the following table documents the meaningful fields without duplicating their memory layout:

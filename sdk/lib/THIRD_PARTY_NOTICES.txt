@@ -14,4 +14,6 @@ The shared Pandora Runtime is distributed under Apache-2.0; see LICENSES/Apache-
 
 Matched QNN user-space host/Stub/Skel runtime libraries are supplied in qnn248/ with vendor license and notices. Model weights and device BSP/firmware are supplied separately.
 
+Bundled LGPL FFmpeg 6.1.2 shared libraries (libavutil.so.58, libswscale.so.7, libavcodec.so.60, libavformat.so.60) are distributed in ffmpeg/ under LGPL-2.1-or-later and loaded lazily at runtime via dlopen(); they are never statically linked into libmage_vl.so and may be replaced in-place or via PANDORA_VIDEO_FFMPEG_DIR. See ffmpeg/LGPL-2.1.txt and ffmpeg/NOTICE.txt.
+
 OpenSSL 3 crypto is statically linked. Copyright and complete Apache-2.0 license text are retained in LICENSES/OpenSSL.txt. The native model-format vendor component retains its applicable supplier terms; this notice grants no additional rights.

@@ -131,7 +131,7 @@ class Engine:
     def __init__(self, model_dir=None, *, library=None, protect_process=False, runtime=None,
                  max_output_tokens=256, max_output_words=60, max_queued_segments=2,
                  max_pending_bytes=None, max_output_queue_bytes=None,
-                 max_concurrency=1, async_init=False, video_decode_workers=None):
+                 max_concurrency=1, async_init=True, video_decode_workers=None):
         self._pid = os.getpid()
         self._lock = threading.RLock()
         self._owner = C.c_void_p()

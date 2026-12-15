@@ -94,7 +94,7 @@ class GenerationCapabilities:
     max_concurrent_requests: int = 1
     max_instances_per_process: int = 1
     max_concurrency: int = 1
-    async_init: bool = False
+    async_init: bool = True
     cache_reset: bool = True
     cache_query: bool = True
 

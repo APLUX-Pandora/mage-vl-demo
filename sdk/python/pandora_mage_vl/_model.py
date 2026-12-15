@@ -45,7 +45,7 @@ def install_vlm_api(engine_class, native_error, would_block):
             max_output_tokens=256,
             max_output_words=60,
             max_concurrency=1,
-            async_init=False,
+            async_init=True,
             video_decode_workers=None,
             **options,
         ):

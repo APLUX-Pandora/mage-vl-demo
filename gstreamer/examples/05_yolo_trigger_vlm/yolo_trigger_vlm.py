@@ -110,11 +110,17 @@ def _load_profile_codec(key: str, profile_path: Path) -> str:
     val = os.environ.get(key)
     if val:
         return val
+    candidates = []
     if profile_path.is_file():
         for line in profile_path.read_text(encoding="utf-8").splitlines():
             m = re.match(r'^\s*:\s*"\$\{' + re.escape(key) + r':=([^}]+)\}"', line)
-            if m:
-                return m.group(1)
+            if m and m.group(1) not in candidates:
+                candidates.append(m.group(1))
+    for cand in candidates:
+        if Gst.ElementFactory.find(cand) is not None:
+            return cand
+    if candidates:
+        return candidates[0]
     raise RuntimeError(f"Set {key} in environment or {profile_path}")
 
 
@@ -256,9 +262,15 @@ def main():
     if args.rtsp_port > 0:
         q_enc = Gst.ElementFactory.make("queue", "q_enc")
         enc = Gst.ElementFactory.make(h264_enc, "enc")
-        enc.set_property("control-rate", 2)
-        enc.set_property("target-bitrate", 3000000)
-        enc.set_property("idr-interval", 1)
+        if h264_enc == "qtic2venc":
+            enc.set_property("control-rate", 2)
+            enc.set_property("target-bitrate", 3000000)
+            enc.set_property("idr-interval", 1)
+        elif h264_enc == "v4l2h264enc":
+            try:
+                enc.set_property("extra-controls", Gst.Structure.new_from_string("controls,video_bitrate=3000000"))
+            except Exception:
+                pass
         p_out = Gst.ElementFactory.make("h264parse", "p_out")
         p_out.set_property("config-interval", -1)
         c_out = Gst.ElementFactory.make("capsfilter", "c_out")

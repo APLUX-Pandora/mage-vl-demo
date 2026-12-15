@@ -114,6 +114,8 @@ with LanguageModel.from_pretrained("models") as model:
 
 Omitting sampling parameters defaults to greedy decoding, which is also the official recommended profile for Mage-VL (from `models.json`: `do_sample=False` / OpenAI `temperature=0.0`).
 
+`LanguageModel.from_pretrained()` enables `async_init=True` by default for faster multi-shard initialization (pass `async_init=False` or `--no-async-init` in `openai/start.sh` to disable).
+
 More in the [Python API](sdk/PYTHON_API.md) and [examples](examples/README.md).
 
 ## 5. OpenAI API

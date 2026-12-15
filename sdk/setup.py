@@ -6,6 +6,10 @@ from wheel.bdist_wheel import bdist_wheel
 
 ROOT=Path(__file__).parent
 FFMPEG_LIBRARIES = ('libmage_ffmpeg_pixel.so', 'libmage_ffmpeg_bitcost.so')
+BUNDLED_FFMPEG_FILES = (
+    'libavutil.so.58', 'libswscale.so.7', 'libavcodec.so.60', 'libavformat.so.60',
+    'LGPL-2.1.txt', 'NOTICE.txt', 'SHA256SUMS',
+)
 
 
 class Build(build_py):
@@ -37,6 +41,9 @@ class Build(build_py):
             raise RuntimeError('QNN runtime delivery must contain regular runtime resources, not build inputs or symlinks')
         if any(not (assets/name).is_file() or (assets/name).is_symlink() for name in FFMPEG_LIBRARIES):
             raise RuntimeError('Missing bundled FFmpeg shared libraries; obtain the complete matching SDK delivery')
+        bundled_ffmpeg = assets / 'ffmpeg'
+        if any(not (bundled_ffmpeg / name).is_file() or (bundled_ffmpeg / name).is_symlink() for name in BUNDLED_FFMPEG_FILES):
+            raise RuntimeError('Missing bundled LGPL FFmpeg 6.1 runtime under sdk/lib/ffmpeg/; obtain the complete matching SDK delivery')
         super().run()
         dst=Path(self.build_lib)/'_mage_vl_native'
         if dst.exists():
@@ -52,6 +59,8 @@ class Build(build_py):
         ffmpeg.mkdir(exist_ok=True)
         for name in ('README.md', 'ffmpeg-source.tar.xz'):
             shutil.copy2(ROOT/'ffmpeg'/name,ffmpeg/name)
+        for name in BUNDLED_FFMPEG_FILES:
+            shutil.copy2(bundled_ffmpeg/name, ffmpeg/name)
         for name in ('LICENSE','LICENSES','THIRD_PARTY_NOTICES.txt'):
             src=assets/name
             if src.is_dir():
