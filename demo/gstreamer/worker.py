@@ -706,6 +706,7 @@ def build_and_run(cfg):
     zoom_sel = None
     zoom_pads = []
     zoom_idx = 0
+    use_zoom_compositor = False
     if num_streams > 1:
         comp = Gst.ElementFactory.make("qtivcomposer", "comp")
         if comp is not None:
@@ -713,24 +714,45 @@ def build_and_run(cfg):
                 comp.set_property("engine", "fcv")
             except Exception:
                 pass
+            comp_caps_str = f"video/x-raw(memory:GBM),format=NV12,width={ov_w},height={ov_h}"
         else:
             comp = Gst.ElementFactory.make("compositor", "comp")
+            comp_caps_str = f"video/x-raw,format=NV12,width={ov_w},height={ov_h}"
         comp_caps = Gst.ElementFactory.make("capsfilter", "comp_caps")
-        comp_caps.set_property("caps", Gst.Caps.from_string(f"video/x-raw(memory:GBM),format=NV12,width={ov_w},height={ov_h}"))
+        comp_caps.set_property("caps", Gst.Caps.from_string(comp_caps_str))
         pipe.add(comp); pipe.add(comp_caps)
         q_ov_enc = make_encoder_chain(pipe, "ov", 8000000, b_ov)
         assert comp.link(comp_caps) and comp_caps.link(q_ov_enc)
 
-        # Dynamic Zoom: input-selector -> videoscale (passthrough for 1080p, 3ms scale for 720p) -> 6 Mbps qtic2venc
-        zoom_sel = Gst.ElementFactory.make("input-selector", "zoom_sel")
-        zoom_sel.set_property("sync-streams", False)
-        zoom_norm = Gst.ElementFactory.make("videoscale", "zoom_norm")
-        zoom_norm.set_property("method", 0)
-        zoom_caps = Gst.ElementFactory.make("capsfilter", "zoom_caps")
-        zoom_caps.set_property("caps", Gst.Caps.from_string("video/x-raw,format=NV12,width=1920,height=1080"))
-        pipe.add(zoom_sel); pipe.add(zoom_norm); pipe.add(zoom_caps)
-        q_zm_enc = make_encoder_chain(pipe, "zm", 6000000, b_zm)
-        assert zoom_sel.link(zoom_norm) and zoom_norm.link(zoom_caps) and zoom_caps.link(q_zm_enc)
+        # Dynamic Zoom: on v4l2h264enc platforms, use compositor with locked full caps so switching streams
+        # never triggers downstream caps renegotiation or V4L2 M2M buffer-pool reallocation.
+        use_zoom_compositor = Gst.ElementFactory.find("qtic2venc") is None
+        if use_zoom_compositor:
+            zoom_sel = Gst.ElementFactory.make("compositor", "zoom_sel")
+            zoom_caps = Gst.ElementFactory.make("capsfilter", "zoom_caps")
+            zoom_caps.set_property(
+                "caps",
+                Gst.Caps.from_string(
+                    "video/x-raw,format=NV12,width=1920,height=1080,"
+                    "framerate=25/1,colorimetry=bt709,pixel-aspect-ratio=1/1"
+                ),
+            )
+            pipe.add(zoom_sel)
+            pipe.add(zoom_caps)
+            q_zm_enc = make_encoder_chain(pipe, "zm", 6000000, b_zm)
+            assert zoom_sel.link(zoom_caps) and zoom_caps.link(q_zm_enc)
+        else:
+            zoom_sel = Gst.ElementFactory.make("input-selector", "zoom_sel")
+            zoom_sel.set_property("sync-streams", False)
+            zoom_norm = Gst.ElementFactory.make("videoscale", "zoom_norm")
+            zoom_norm.set_property("method", 0)
+            zoom_caps = Gst.ElementFactory.make("capsfilter", "zoom_caps")
+            zoom_caps.set_property("caps", Gst.Caps.from_string("video/x-raw,format=NV12,width=1920,height=1080"))
+            pipe.add(zoom_sel)
+            pipe.add(zoom_norm)
+            pipe.add(zoom_caps)
+            q_zm_enc = make_encoder_chain(pipe, "zm", 6000000, b_zm)
+            assert zoom_sel.link(zoom_norm) and zoom_norm.link(zoom_caps) and zoom_caps.link(q_zm_enc)
 
     def link_to_outputs(ov_el, i):
         # Top-right FPS HUD per stream (matches yolov5-demo style)
@@ -772,6 +794,13 @@ def build_and_run(cfg):
                 cpad.set_property("height", tile_h)
             assert qc.get_static_pad("src").link(cpad) == Gst.PadLinkReturn.OK
             zpad = zoom_sel.request_pad_simple(f"sink_{i}")
+            if use_zoom_compositor:
+                zpad.set_property("xpos", 0)
+                zpad.set_property("ypos", 0)
+                zpad.set_property("width", 1920)
+                zpad.set_property("height", 1080)
+                zpad.set_property("alpha", 1.0 if i == zoom_idx else 0.0)
+                zpad.set_property("zorder", 1 if i == zoom_idx else 0)
             assert qz.get_static_pad("src").link(zpad) == Gst.PadLinkReturn.OK
             zoom_pads.append(zpad)
 
@@ -1103,7 +1132,7 @@ def build_and_run(cfg):
 
     pipeline_text = "\n".join(pipeline_lines)
 
-    if zoom_sel and zoom_pads:
+    if zoom_sel and zoom_pads and not use_zoom_compositor:
         zoom_sel.set_property("active-pad", zoom_pads[0])
 
     loop = GLib.MainLoop()
@@ -1287,7 +1316,12 @@ def build_and_run(cfg):
                 zoom_idx = sid
 
                 def _switch(s=sid):
-                    zoom_sel.set_property("active-pad", zoom_pads[s])
+                    if use_zoom_compositor:
+                        for idx_p, zp in enumerate(zoom_pads):
+                            zp.set_property("alpha", 1.0 if idx_p == s else 0.0)
+                            zp.set_property("zorder", 1 if idx_p == s else 0)
+                    else:
+                        zoom_sel.set_property("active-pad", zoom_pads[s])
                     b_zm.force_keyframe()
                     return False
 

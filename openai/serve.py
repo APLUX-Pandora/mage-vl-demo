@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 from pathlib import Path
 
 from pandora_mage_vl import LanguageModel
@@ -61,12 +62,26 @@ def main() -> None:
         temperature=0.0,
     )
 
-    with LanguageModel.from_pretrained(
-        args.model_dir,
-        max_concurrency=args.max_concurrency,
-        async_init=args.async_init,
-        video_decode_workers=args.video_decode_workers,
-    ) as model:
+    shutting_down = False
+
+    def _handle_shutdown(_signum: int, _frame: object) -> None:
+        nonlocal shutting_down
+        if shutting_down:
+            return
+        shutting_down = True
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _handle_shutdown)
+    signal.signal(signal.SIGINT, _handle_shutdown)
+
+    model: LanguageModel | None = None
+    try:
+        model = LanguageModel.from_pretrained(
+            args.model_dir,
+            max_concurrency=args.max_concurrency,
+            async_init=args.async_init,
+            video_decode_workers=args.video_decode_workers,
+        )
         serve(
             model,
             model_id="mage-vl",
@@ -76,6 +91,11 @@ def main() -> None:
             store_dir=Path(args.storage_dir),
             api_key_file=args.api_key_file,
         )
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if model is not None:
+            model.close()
 
 
 if __name__ == "__main__":
